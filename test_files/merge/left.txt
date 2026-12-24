@@ -1,0 +1,4 @@
+Common start
+Line changed by LEFT
+Line changed by LEFT side
+Common end
