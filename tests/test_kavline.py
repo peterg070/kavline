@@ -1,0 +1,502 @@
+"""Phase 0 pytest suite for Kavline core logic and verified UI fixes."""
+
+from __future__ import annotations
+
+import difflib
+import importlib.util
+import os
+import pathlib
+import sys
+import tkinter as tk
+from unittest import mock
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TEST_FILES = ROOT / "test_files"
+
+
+@pytest.fixture(scope="session")
+def kav():
+    spec = importlib.util.spec_from_file_location("kavline", ROOT / "Kavline.py")
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+@pytest.fixture()
+def app(kav, monkeypatch):
+    """Create a headless KavlineApp instance without mutating user settings."""
+    monkeypatch.setattr(kav, "load_settings", lambda: {"lang": "en", "dark_mode": False, "recent": []})
+    monkeypatch.setattr(kav, "save_settings", lambda data: None)
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tkinter display unavailable: {exc}")
+    root.withdraw()
+    instance = kav.KavlineApp(root)
+    root.update_idletasks()
+    try:
+        yield instance
+    finally:
+        root.destroy()
+
+
+# ---------------------------------------------------------------------------
+# Encoding detection
+# ---------------------------------------------------------------------------
+
+def test_detect_encoding_utf8_and_bom(kav, tmp_path):
+    p_utf8 = tmp_path / "u8.txt"
+    p_utf8.write_text("hello שלום\n", encoding="utf-8")
+    assert kav.detect_encoding(str(p_utf8)) == "utf-8"
+
+    p_bom = tmp_path / "u8bom.txt"
+    p_bom.write_bytes(b"\xef\xbb\xbfhello\n")
+    assert kav.detect_encoding(str(p_bom)) == "utf-8-sig"
+
+
+def test_detect_encoding_utf16_le_and_be(kav, tmp_path):
+    p_le = tmp_path / "le.txt"
+    p_le.write_bytes(b"\xff\xfe" + "hello\r\n".encode("utf-16-le"))
+    assert kav.detect_encoding(str(p_le)) == "utf-16"
+
+    p_be = tmp_path / "be.txt"
+    p_be.write_bytes(b"\xfe\xff" + "hello\n".encode("utf-16-be"))
+    assert kav.detect_encoding(str(p_be)) == "utf-16"
+
+
+def test_detect_encoding_cp1255_vs_cp1252(kav, tmp_path):
+    p_heb = tmp_path / "mixed_heb.txt"
+    prefix = "Hello world. Encoding test line.\n" * 400
+    p_heb.write_bytes(prefix.encode("cp1255") + "שלום עולם\n".encode("cp1255"))
+    assert kav.detect_encoding(str(p_heb)) == "cp1255"
+
+    p_lat = tmp_path / "latin.txt"
+    p_lat.write_bytes("Bonjour café résumé Grüße naïve\n".encode("cp1252"))
+    assert kav.detect_encoding(str(p_lat)) == "cp1252"
+
+
+@pytest.mark.skipif(not (TEST_FILES / "test_local.txt").exists(), reason="fixture missing")
+def test_detect_encoding_existing_cp1255_fixture(kav):
+    path = str(TEST_FILES / "test_local.txt")
+    assert kav.detect_encoding(path) == "cp1255"
+    lines, total, trunc = kav.load_text_lazy(path, lang="he")
+    assert total == len(lines)
+    assert not trunc
+    assert not any("\ufffd" in ln for ln in lines)
+
+
+# ---------------------------------------------------------------------------
+# Line endings & encoding round-trip
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw,expected_nl,expected_end",
+    [
+        (b"a\nb\n", "\n", True),
+        (b"a\r\nb\r\n", "\r\n", True),
+        (b"a\rb\r", "\r", True),
+        (b"a\nb", "\n", False),
+        (b"\xff\xfe" + "a\r\nb\r\n".encode("utf-16-le"), "\r\n", True),
+    ],
+)
+def test_line_ending_detection(kav, tmp_path, raw, expected_nl, expected_end):
+    p = tmp_path / "nl.txt"
+    p.write_bytes(raw)
+    enc = kav.detect_encoding(str(p))
+    assert kav.detect_newline(str(p)) == expected_nl
+    assert kav._file_ends_with_newline(str(p), enc) is expected_end
+
+
+def test_mixed_line_endings_round_trip(kav, tmp_path):
+    original = b"first\r\nsecond\nthird\rfourth"
+    p = tmp_path / "mixed.txt"
+    p.write_bytes(original)
+    enc = kav.detect_encoding(str(p))
+    assert kav._has_mixed_newlines(str(p), enc) is True
+    lines, _, _ = kav.load_text_lazy(str(p))
+    assert lines == ["first", "second", "third", "fourth"]
+    endings = kav._line_endings_for(str(p), enc)
+    assert endings == ["\r\n", "\n", "\r", ""]
+    rebuilt = kav._encode_lines_keep_endings(lines, enc, "\n", False, endings, str(p))
+    assert rebuilt == original
+
+
+def test_utf16_be_bom_preserved(kav, tmp_path):
+    original = b"\xfe\xff" + "alpha\nbeta\n".encode("utf-16-be")
+    p = tmp_path / "be.txt"
+    p.write_bytes(original)
+    encoded = kav._encode_lines(["alpha", "beta"], "utf-16", "\n", True, str(p))
+    assert encoded == original
+
+
+# ---------------------------------------------------------------------------
+# Extractors & binary detection
+# ---------------------------------------------------------------------------
+
+def test_binary_detection(kav, tmp_path):
+    p_png = TEST_FILES / "pictures" / "red.png"
+    assert kav._looks_binary(str(p_png)) is True
+
+    p_pdf = TEST_FILES / "word" / "a.pdf"
+    assert kav._looks_binary(str(p_pdf)) is True
+
+    p_u16 = tmp_path / "u16.txt"
+    p_u16.write_bytes(b"\xff\xfe" + "hello\n".encode("utf-16-le"))
+    assert kav._looks_binary(str(p_u16)) is False
+
+    p_nul = tmp_path / "has_null.bin"
+    p_nul.write_bytes(b"abc\x00def\x00ghi")
+    assert kav._looks_binary(str(p_nul)) is True
+
+
+def test_extractors_on_fixtures(kav):
+    docx_lines, _, docx_trunc = kav.extract_docx_lines(str(TEST_FILES / "word" / "a.docx"))
+    assert not docx_trunc
+    assert "First paragraph" in docx_lines
+
+    tabs_lines, _, _ = kav.extract_docx_lines(str(TEST_FILES / "Test-Tabs.docx"))
+    assert any("\t" in ln for ln in tabs_lines)
+
+    odt_lines, _, odt_trunc = kav.extract_odt_lines(str(TEST_FILES / "test_spaces.odt"))
+    assert not odt_trunc
+    assert any("a   b\tc" in ln for ln in odt_lines)
+
+    xlsx_lines, _, xlsx_trunc = kav.extract_xlsx_lines(str(TEST_FILES / "Test-Units.xlsx"))
+    assert not xlsx_trunc
+    # Unit-formatted numeric cells (e.g. 0.00"mm") must stay numeric, not turn into 1900-01-* dates
+    assert any("5.5" in ln and "2023-03-15" in ln for ln in xlsx_lines)
+
+    pdf_lines, _, _ = kav.extract_pdf_lines(str(TEST_FILES / "word" / "a.pdf"))
+    assert any("Hello PDF world" in ln for ln in pdf_lines)
+
+    hex_lines, _, _ = kav.extract_hex_lines(str(TEST_FILES / "hex" / "sample.bin"))
+    assert hex_lines[0].startswith("00000000  00 01 02 03")
+
+    img_lines, _, img_trunc = kav.extract_image_lines(str(TEST_FILES / "pictures" / "red.png"))
+    assert not img_trunc
+    assert any("red.png" in ln for ln in img_lines)
+
+
+def test_xlsx_strip_format_literals(kav):
+    assert kav._xlsx_strip_format_literals('0.00"mm"') == "0.00"
+    assert kav._xlsx_strip_format_literals(r'0\m"dd"yyyy') == "0yyyy"
+
+
+# ---------------------------------------------------------------------------
+# Diff & 3-way merge
+# ---------------------------------------------------------------------------
+
+def test_diff_opcodes_match_sequence_matcher(kav):
+    cases = [
+        ([], []),
+        (["a", "b"], ["a", "b"]),
+        (["a", "b", "c"], ["a", "X", "c"]),
+        (["h1", "h2", "m1", "t1"], ["h1", "h2", "m1", "m2", "t1"]),
+        (["h1", "d1", "d2", "t1"], ["h1", "t1"]),
+    ]
+    for a, b in cases:
+        ops = kav._diff_opcodes(a, b)
+        # Reconstruct b from a using ops
+        out = []
+        for tag, i1, i2, j1, j2 in ops:
+            if tag == "equal":
+                assert a[i1:i2] == b[j1:j2]
+                out.extend(a[i1:i2])
+            else:
+                out.extend(b[j1:j2])
+        assert out == b
+        assert len(ops) <= len(difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()) + 2
+
+
+def test_three_way_merge_auto_and_conflict(kav):
+    base = ["start", "left_target", "middle", "both_target", "end"]
+    left = ["start", "LEFT_NEW", "middle", "LEFT_BOTH", "end"]
+    right = ["start", "left_target", "middle", "RIGHT_BOTH", "end"]
+    merged, conflicts = kav._three_way_merge(base, left, right)
+    assert conflicts == 1
+    assert "LEFT_NEW" in merged
+    assert "<<<<<<< LEFT" in merged
+    assert ">>>>>>> RIGHT" in merged
+
+
+def test_three_way_merge_identical_change_deduplicated(kav):
+    base = ["a", "b", "c"]
+    left = ["a", "SAME", "c"]
+    right = ["a", "SAME", "c"]
+    merged, conflicts = kav._three_way_merge(base, left, right)
+    assert conflicts == 0
+    assert merged == ["a", "SAME", "c"]
+
+
+def test_three_way_merge_fixture(kav):
+    base = (TEST_FILES / "merge" / "base.txt").read_text(encoding="utf-8").splitlines()
+    left = (TEST_FILES / "merge" / "left.txt").read_text(encoding="utf-8").splitlines()
+    right = (TEST_FILES / "merge" / "right.txt").read_text(encoding="utf-8").splitlines()
+    merged, conflicts = kav._three_way_merge(base, left, right)
+    assert conflicts == 1
+    assert "Line changed by LEFT" in merged
+    assert "<<<<<<< LEFT" in merged
+
+
+# ---------------------------------------------------------------------------
+# Folder scan & safety guards
+# ---------------------------------------------------------------------------
+
+def test_scan_folder_fast_skips_ignored_dirs(kav, tmp_path):
+    (tmp_path / "keep.txt").write_text("ok", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "nested.py").write_text("x = 1", encoding="utf-8")
+    for ignored in (".git", "__pycache__", "node_modules"):
+        d = tmp_path / ignored
+        d.mkdir()
+        (d / "noise.txt").write_text("skip", encoding="utf-8")
+
+    files, count, trunc, had_error = kav.scan_folder_fast(str(tmp_path))
+    assert not trunc and not had_error
+    assert count == 2
+    assert set(files.keys()) == {"keep.txt", os.path.join("sub", "nested.py")}
+
+    py_only, py_count, _, _ = kav.scan_folder_fast(str(tmp_path), exts={".py"})
+    assert py_count == 1
+    assert set(py_only.keys()) == {os.path.join("sub", "nested.py")}
+
+
+def test_folders_overlap(kav, tmp_path):
+    parent = tmp_path / "parent"
+    child = parent / "child"
+    sibling = tmp_path / "sibling"
+    parent.mkdir(); child.mkdir(); sibling.mkdir()
+
+    assert kav._folders_overlap(str(parent), str(parent)) is True
+    assert kav._folders_overlap(str(parent), str(child)) is True
+    assert kav._folders_overlap(str(child), str(parent)) is True
+    assert kav._folders_overlap(str(parent), str(sibling)) is False
+
+
+def test_backup_refuses_symlink_target(kav, tmp_path, monkeypatch):
+    target = tmp_path / "data.txt"
+    target.write_text("hello", encoding="utf-8")
+    bak_path = str(target) + ".bak"
+    monkeypatch.setattr(kav.os.path, "islink", lambda p: p == bak_path)
+    assert kav.backup_file(str(target)) == ""
+
+
+def test_atomic_copy_file_success_and_cleanup(kav, tmp_path, monkeypatch):
+    src = tmp_path / "src.txt"
+    dst = tmp_path / "dst.txt"
+    src.write_bytes(b"new content 123")
+    dst.write_bytes(b"old content")
+
+    kav._atomic_copy_file(str(src), str(dst))
+    assert dst.read_bytes() == b"new content 123"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".kavline-copy-")]
+
+    # Simulate failure on os.replace -> original dst stays intact & temp cleaned up
+    src.write_bytes(b"broken")
+    monkeypatch.setattr(kav.os, "replace", lambda a, b: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        kav._atomic_copy_file(str(src), str(dst))
+    assert dst.read_bytes() == b"new content 123"
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith(".kavline-copy-")]
+
+
+# ---------------------------------------------------------------------------
+# Locale reconciliation
+# ---------------------------------------------------------------------------
+
+def test_hebrew_locale_lowercase_and_reconciled(kav):
+    assert (ROOT / "locales" / "he.json").is_file()
+    he = kav.load_locale("he")
+    # Built-in canonical strings must not be shadowed by outdated overrides
+    assert he["footer"] == kav.LOCALES["he"]["footer"]
+    assert "github.com/peterg070/kavline" in he["about_text"]
+    assert he["backup_failed"] == kav.LOCALES["he"]["backup_failed"]
+    assert he["merged_pane_title"] == kav.LOCALES["he"]["merged_pane_title"]
+    # Extra keys from he.json must still load
+    assert "merge_nothing_to_apply" in he
+    assert "sync_nothing" in he
+    assert "export_truncated" in he
+    assert "html_truncated_note" in he
+
+
+# ---------------------------------------------------------------------------
+# Phase 0 UI regression tests (headless Tk)
+# ---------------------------------------------------------------------------
+
+def test_folder_cmp_double_click_shows_compare_view(app):
+    app._folder_cmp_left = str(TEST_FILES / "folders" / "folderA")
+    app._folder_cmp_right = str(TEST_FILES / "folders" / "folderB")
+    app._run_folder_compare()
+    # Select changed.txt row
+    target_iid = next(iid for iid, rel in app._folder_cmp_iid.items() if rel == "changed.txt")
+    app._folder_cmp_tree.selection_set(target_iid)
+    app.show_home()
+    assert app.home_frame.winfo_manager() != ""
+
+    app._on_folder_cmp_double(None)
+    assert app.compare_frame.winfo_manager() != ""
+    assert app.home_frame.winfo_manager() == ""
+    assert app.left_path.endswith("changed.txt")
+    assert app.right_path.endswith("changed.txt")
+
+
+def test_goto_diff_syncs_both_pane_cursors(app):
+    app.left_path = str(TEST_FILES / "text" / "a.txt")
+    app.right_path = str(TEST_FILES / "text" / "b.txt")
+    app.load_and_compare()
+    app.left_text.mark_set("insert", "1.0")
+    app.right_text.mark_set("insert", "1.0")
+
+    app.goto_next_diff()
+    assert app.left_text.index("insert") == app.right_text.index("insert")
+    assert app.left_text.index("insert") == "2.0"
+
+    app.copy_block("rl")
+    assert app.left_dirty is True
+    assert "nearest" not in app.status.cget("text").lower()
+
+
+def test_startup_rtl_language_initialized(kav, monkeypatch):
+    monkeypatch.setattr(kav, "load_settings", lambda: {"lang": "he", "dark_mode": False, "recent": []})
+    monkeypatch.setattr(kav, "save_settings", lambda data: None)
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tkinter display unavailable: {exc}")
+    root.withdraw()
+    try:
+        instance = kav.KavlineApp(root)
+        assert instance.lang == "he"
+        assert instance.home_lang_var.get() == "he"
+        assert instance._effective_rtl() is True
+        assert instance.status.cget("anchor") == "e"
+        assert "\u202b" in instance.strings["ready"]
+    finally:
+        root.destroy()
+
+
+def test_dark_mode_themes_checkbuttons_gutters_and_toplevel(app, kav):
+    app._folder_cmp_left = str(TEST_FILES / "folders" / "folderA")
+    app._folder_cmp_right = str(TEST_FILES / "folders" / "folderB")
+    app._run_folder_compare()
+    app.toggle_theme()
+
+    assert app.dark_mode is True
+    assert app.cb_ignore_ws.cget("bg") == kav.DARK["bg"]
+    assert app.cb_ignore_ws.cget("fg") == kav.DARK["text"]
+    assert app.left_gutter.cget("bg") == kav.DARK["gutter_bg"]
+    assert app.right_gutter.cget("bg") == kav.DARK["gutter_bg"]
+    assert app._folder_cmp_win.cget("bg") == kav.DARK["bg"]
+
+
+def test_translate_dialog_dark_mode_readonly_entries_readable(app, kav):
+    app.toggle_theme()
+    app._open_translate_window()
+    assert app._translate_source_entries
+    sample_entry = next(iter(app._translate_source_entries.values()))
+    assert sample_entry.cget("state") == "readonly"
+    assert sample_entry.cget("readonlybackground") == kav.DARK["gutter_bg"]
+    assert sample_entry.cget("fg") == kav.DARK["text"]
+    assert sample_entry.cget("readonlybackground") != sample_entry.cget("fg")
+    sample_target = next(iter(app._translate_target_entries.values()))
+    assert sample_target.cget("bg") == kav.DARK["panel"]
+    assert sample_target.cget("fg") == kav.DARK["text"]
+
+
+def test_folder_merge_and_sync_do_not_prompt_when_nothing_to_copy(app, tmp_path, monkeypatch):
+    a = tmp_path / "A"
+    b = tmp_path / "B"
+    a.mkdir(); b.mkdir()
+    (a / "same.txt").write_text("identical", encoding="utf-8")
+    (b / "same.txt").write_text("identical", encoding="utf-8")
+
+    asked = []
+    monkeypatch.setattr(app, "ask_yes_no", lambda *args, **kwargs: (asked.append(args), False)[1])
+
+    monkeypatch.setattr(app, "_pick_two_folders", lambda: (str(a), str(b)))
+    app.folder_merge()
+    assert asked == []
+    assert "nothing to apply" in app.status.cget("text").lower()
+
+    dirs = iter([str(a), str(b)])
+    monkeypatch.setattr(kav_filedialog := sys.modules["tkinter.filedialog"], "askdirectory", lambda **kw: next(dirs))
+    app.folder_sync()
+    assert asked == []
+    assert "nothing to copy" in app.status.cget("text").lower()
+
+
+def test_export_html_reports_truncation_and_rtl(app, tmp_path):
+    app.left_lines = [f"L{i}" for i in range(5200)]
+    app.right_lines = [f"L{i}" for i in range(5200)]
+    app.set_language("he")
+
+    out = tmp_path / "report.html"
+    app.export_html(path=str(out))
+    content = out.read_text(encoding="utf-8")
+    assert 'dir="rtl"' in content
+    assert "5000" in content
+    assert "5200" in content
+    assert "5000" in app.status.cget("text")
+    assert "5200" in app.status.cget("text")
+
+
+def test_reset_view_clears_all_state(app, monkeypatch):
+    app.left_path = "a.txt"; app.right_path = "b.txt"
+    app.left_lines = ["one"]; app.right_lines = ["two"]
+    app.left_truncated = True; app.right_truncated = True
+    app.left_dirty = True; app.right_dirty = True; app.merged_dirty = True
+    app._undo_stack = [("lines", "a", "b", ["x"], ["y"])]
+    app._panes_are_file_content = True
+    app._show_merged_pane()
+    app.merged_text.insert("1.0", "dirty merge")
+    app.render_diff()
+
+    monkeypatch.setattr(app, "ask_yes_no", lambda *a, **kw: True)
+    monkeypatch.setattr(app, "_confirm_discard_pane", lambda side, msg: True)
+    app.reset_view()
+
+    assert app.left_path == "" and app.right_path == ""
+    assert app.left_lines == [] and app.right_lines == []
+    assert app.left_truncated is False and app.right_truncated is False
+    assert app.left_dirty is False and app.right_dirty is False and app.merged_dirty is False
+    assert app._undo_stack == []
+    assert app._diff_blocks == []
+    assert app._panes_are_file_content is False
+    assert app.merged_text.get("1.0", "end-1c") == ""
+    assert app.left_gutter.get("1.0", "end-1c") == ""
+
+
+def test_copy_left_right_safety(app, kav, tmp_path, monkeypatch):
+    left = tmp_path / "left.txt"
+    right = tmp_path / "right.txt"
+    left.write_text("LEFT", encoding="utf-8")
+    right.write_text("RIGHT", encoding="utf-8")
+
+    app.left_path = str(left)
+    app.right_path = str(right)
+    app.load_and_compare()
+    monkeypatch.setattr(app, "ask_yes_no", lambda *a, **kw: True)
+
+    # 1. Same file refused
+    app.right_path = str(left)
+    assert app.copy_right() is False
+    assert "same file" in app.status.cget("text").lower()
+    app.right_path = str(right)
+
+    # 2. Backup failure aborts copy
+    with mock.patch.object(kav, "backup_file", return_value=""):
+        assert app.copy_right() is False
+    assert right.read_text(encoding="utf-8") == "RIGHT"
+
+    # 3. Symlink destination refused
+    with mock.patch.object(os.path, "islink", side_effect=lambda p: p == str(right)):
+        assert app.copy_right() is False
+    assert right.read_text(encoding="utf-8") == "RIGHT"
+
+    # 4. Normal atomic copy creates .bak and overwrites cleanly
+    assert app.copy_right() is True
+    assert right.read_text(encoding="utf-8") == "LEFT"
+    assert (tmp_path / "right.txt.bak").read_text(encoding="utf-8") == "RIGHT"

@@ -50,14 +50,45 @@ def _backup_for_undo(path):
 def backup_file(path):
     """Copy path to path.bak before overwriting it - once per file per run, so
     a second save does not overwrite the original backup with the edited file.
-    Returns the backup path or ''."""
+    Refuses to write through a symlink backup target. Returns the backup path or ''."""
     try:
         bak = path + ".bak"
+        if os.path.islink(bak):
+            logger.error("backup refused (target is symlink): %s", bak); return ""
         if path in _BACKED_UP and os.path.exists(bak):
             logger.info("backup kept (already backed up this run): %s", bak); return bak
         shutil.copy2(path, bak); _BACKED_UP.add(path); logger.info("backup created: %s", bak); return bak
     except Exception:
         logger.exception("backup failed for %s", path); return ""
+def _atomic_copy_file(src, dst, chunk=1024*1024):
+    """Copy src to dst atomically via a temp file in dst's folder + os.replace.
+    Prevents truncated destination files if copying fails mid-way."""
+    folder = os.path.dirname(os.path.abspath(dst)) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".kavline-copy-", dir=folder)
+    try:
+        with open(src, "rb") as rf, os.fdopen(fd, "wb") as wf:
+            while True:
+                buf = rf.read(chunk)
+                if not buf: break
+                wf.write(buf)
+            wf.flush(); os.fsync(wf.fileno())
+        try: shutil.copymode(src, tmp)
+        except Exception: pass
+        try: shutil.copystat(src, tmp)
+        except Exception: pass
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            try: os.chmod(tmp, 0o600)
+            except Exception: pass
+            os.unlink(tmp)
+        except Exception: pass
+        raise
+def _same_file_path(a, b):
+    try:
+        return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    except Exception:
+        return False
 def _atomic_write(path, data, encoding="utf-8"):
     """Write data to path atomically: temp file in the same folder, then
     os.replace. The old open(path, 'wb') truncated the file first, so a
@@ -129,8 +160,8 @@ APP_NAME = "Kavline"; VERSION = "1.0"
 MAX_CHARS_PER_LINE = 65536; MAX_PREVIEW_LINES = 20000
 MAX_FILE_SIZE = 100 * 1024 * 1024; MAX_FOLDER_FILES = 100000
 MAX_HASH_SIZE = 50 * 1024 * 1024; MAX_HEX_BYTES = 65536
-LIGHT = {"bg": "#FFF7ED", "panel": "#FFFFFF", "text": "#111827", "muted": "#6B7280", "accent": "#111827", "accent2": "#D9732B", "add": "#DCFCE7", "add_text": "#166534", "del": "#FFE4E6", "del_text": "#9F1239", "mod": "#FBEAD9", "mod_text": "#9A3412", "border": "#E8C4A3", "button": "#111827", "button_text": "white"}
-DARK = {"bg": "#111827", "panel": "#1F2937", "text": "#F9FAFB", "muted": "#9CA3AF", "accent": "#D9732B", "accent2": "#D99A5B", "add": "#14532D", "add_text": "#BBF7D0", "del": "#7F1D1D", "del_text": "#FECACA", "mod": "#7C2D12", "mod_text": "#FED7AA", "border": "#374151", "button": "#D9732B", "button_text": "white"}
+LIGHT = {"bg": "#FFF7ED", "panel": "#FFFFFF", "text": "#111827", "muted": "#6B7280", "accent": "#111827", "accent2": "#D9732B", "add": "#DCFCE7", "add_text": "#166534", "del": "#FFE4E6", "del_text": "#9F1239", "mod": "#FBEAD9", "mod_text": "#9A3412", "border": "#E8C4A3", "button": "#111827", "button_text": "white", "gutter_bg": "#F3F4F6", "gutter_fg": "#6B7280"}
+DARK = {"bg": "#111827", "panel": "#1F2937", "text": "#F9FAFB", "muted": "#9CA3AF", "accent": "#D9732B", "accent2": "#D99A5B", "add": "#14532D", "add_text": "#BBF7D0", "del": "#7F1D1D", "del_text": "#FECACA", "mod": "#7C2D12", "mod_text": "#FED7AA", "border": "#374151", "button": "#D9732B", "button_text": "white", "gutter_bg": "#0F172A", "gutter_fg": "#9CA3AF"}
 # NOTE: No python-bidi. Tkinter on Windows already applies BiDi natively.
 LOCALES = {
     "en": {"save_blocked_replacement": "This text contains replacement characters (�) - the file was loaded with the wrong encoding. Saving would write the damaged characters to disk. Reload with the correct encoding, or delete the � characters first.", "undo": "↩ Undo", "undo_failed": "Undo failed: {e}", "undo_nothing": "Nothing to undo", "undone": "Undone", "undone_file": "Undone - file restored from backup", "tagline": "  See Every Line  •  100% Offline", "open_left": "Open Left File", "open_right": "Open Right File", "swap": "⇄ Swap", "folder": "Folder Compare", "export": "Export HTML", "copy_left": "← Copy Left", "copy_right": "Copy Right →", "left": "LEFT", "right": "RIGHT", "ready": "Ready - Open two files or two folders", "dark": "🌙 Dark", "light": "☀ Light", "footer": "Kavline v1.0 • Offline • Your files never leave this computer", "swapped": "Swapped", "next_diff": "▼ Next Diff", "prev_diff": "▲ Prev Diff", "copy_block": "Copy Block →", "copy_block_rev": "← Copy Block", "undo": "↩ Undo", "save_left": "Save Left", "save_right": "Save Right", "cmp_status_only_left": "ONLY LEFT", "cmp_status_only_right": "ONLY RIGHT", "cmp_status_diff_size": "DIFFERENT SIZE", "cmp_status_same_size_no_hash": "SAME SIZE - NOT HASHED (>50MB)", "cmp_status_same": "SAME", "cmp_status_hash_failed": "HASH FAILED", "cmp_status_diff_content": "DIFFERENT CONTENT", "cmp_col_file": "File", "cmp_col_status": "Status", "cmp_col_left": "Left", "cmp_col_right": "Right", "copy_block_nearest": "Cursor was not on a diff - copied nearest block (lines {a}-{b})", "copy_block_done": "Block copied Left → Right (Undo available)", "copy_block_done_rl": "Block copied Right → Left (Undo available)", "copy_block_left_only": "This block exists only on the Left - nothing to copy from the Right", "save_left_no_path": "No left file to save", "save_right_no_path": "No right file to save", "save_left_ask_title": "Save Left?", "save_right_ask_title": "Save Right?", "save_left_ask": "Save the left side to {path}?\nA backup is created first.", "save_right_ask": "Save the right side to {path}?\nA backup is created first.", "save_left_done": "Saved Left to {path} (backup created)", "save_right_done": "Saved Right to {path} (backup created)", "copy_block_not_file": "This pane does not show files - nothing to copy here.", "save_blocked_not_text": "Cannot save this file type here - saving would destroy its formatting. Open it with its own app.", "save_blocked_truncated": "File is truncated in preview - saving is blocked to avoid silently cutting it.", "save_blocked_not_file": "This pane does not show a file - nothing to save here.", "save_utf8_ask_title": "Save as UTF-8?", "save_utf8_ask": "This file is in {enc}, which cannot hold some characters (for example Hebrew).\nSave it as UTF-8 instead? The file itself stays untouched.", "save_kept_original": "Not saved - the file is unchanged.", "save_blocked_binary": "This file looks binary (by its content) - saving here would corrupt it. Open it with its own app.", "save_mixed_nl": "Warning: this file mixes line-ending styles. Saving will unify every line to one style.", "save_enc_title": "Encoding", "save_enc_ask": "Some characters cannot be stored in {enc}.\nSave this file as UTF-8 instead?", "save_cancelled": "Save cancelled - the file was not changed", "save_mixed_title": "Mixed line endings", "backup_failed": "Backup failed - the file was not changed", "folders_overlap": "The two folders overlap (one contains the other). Pick two separate folders.", "scan_incomplete": "Folder scan was incomplete - Merge/Sync refused. Some files may be missing or unreadable.", "merge_blocked_truncated": "Merge blocked: one of the files was truncated in preview (over 20,000 lines). Open the full files first.", "dlg_save": "Save", "dlg_discard": "Discard", "dlg_cancel": "Cancel", "edit_open_dirty_ask": "Save changes before opening another file?", "cmp_scan_errors": " | Some entries could not be read", "cmp_no_pillow": "[Pixel compare skipped: Pillow is not installed - pip install Pillow]", "cmp_pixel_failed": "[Pixel compare failed: {e}]", "reg_enum_error": "[Could not list values of {path}: {e}]"}, "home_tagline": 'Your workspace, offline.', "nav_workspace": 'Workspace', "nav_compare": 'Compare', "nav_merge": 'Merge', "nav_inspect": 'Inspect', "home_recent": 'Your recent comparisons', "home_title": 'Kavline Workspace', "home_search": 'Search Kavline...', "home_subtitle": 'Pick what you want to do - compare, merge, or look inside a file. Nothing leaves your computer.', "stat_sessions": 'Sessions', "stat_files": 'Files Compared', "stat_offline": '100% Offline', "home_what": 'What do you want to do?', "sec_compare": 'Compare - what changed?', "sec_merge": 'Merge & Sync - bring things together', "sec_inspect": 'Inspect & Edit - look inside', "language": 'Language', "card_titles": ['Compare Files', 'Compare Folders', 'Compare Tables', 'Compare Pictures', 'Merge Text', 'Merge Folders', 'Sync Folders', 'Edit Text', 'Raw View', 'Song Info', 'File Info', 'Windows Settings'], "card_descs": ['Two files, side by side', 'Two folders, every file', 'Excel / CSV, row by row', 'Images - size, format, content', 'Original + both versions, shows disagreements', 'Two folders into one, safely', 'One-way: source → target', 'Open one file and edit it', "See what's really inside the file", 'Song info: title, artist, album', 'Version, size, date, content', 'Compare two Windows settings'], "open": 'Open →',
@@ -2502,12 +2533,15 @@ class KavlineApp:
         _saved = load_settings()
         self.lang = _saved.get("lang", "en") if _saved.get("lang") in LOCALES else "en"
         self.dark_mode = bool(_saved.get("dark_mode", False)); self.theme = DARK if self.dark_mode else LIGHT
-        self.strings = load_locale(self.lang)
+        self.strings = self._load_strings_for(self.lang)
         self.left_path=""; self.right_path=""; self.left_lines=[]; self.right_lines=[]; self._syncing_scroll=False; self._panes_are_file_content=False; self.left_endings=None; self.right_endings=None; self.edit_endings=None
         self.recent = _saved.get("recent", []) if isinstance(_saved.get("recent"), list) else []
         self.current_tool="Text"; self.base_path=""; self.base_lines=[]; self.merged_lines=[]; self._logo_imgs=[]; self._logo_labels=[]
         self._undo_stack=[]; self.edit_dirty=False; self.left_dirty=False; self.right_dirty=False; self.merged_dirty=False; self.edit_encoding="utf-8"; self.edit_newline="\n"
-        self.build_ui(); self.apply_theme(); self._apply_window_icon(); self._build_menu()
+        self.build_ui()
+        try: self.home_lang_var.set(self.lang)
+        except Exception: pass
+        self.apply_language(); self.apply_theme(); self._apply_direction(); self._apply_window_icon(); self._build_menu()
         if _saved.get("geometry"):
             try: self.root.geometry(_saved["geometry"])
             except Exception: pass
@@ -2599,7 +2633,7 @@ class KavlineApp:
             b.pack(fill="x", pady=1); self.home_nav_btns[key] = b
         # Language lives in ONE button that opens a hidden popup menu - it scales
         # to any number of languages. RTL settings live in the same menu.
-        self.home_lang_var = tk.StringVar(value="en"); self.lang_var = self.home_lang_var
+        self.home_lang_var = tk.StringVar(value=getattr(self, "lang", "en")); self.lang_var = self.home_lang_var
         self.lang_btns = {}  # kept for compat: no visible language buttons anymore
         self.rtl_auto_var = tk.BooleanVar(value=True)
         self.rtl_manual_var = tk.BooleanVar(value=False)
@@ -2828,6 +2862,7 @@ class KavlineApp:
         tk.Label(win, text=self.strings.get("merge_rule_q", "Some files changed on BOTH sides. Which version wins?"), wraplength=420).pack(padx=12, pady=10)
         for label, val in [(self.strings.get("merge_rule_newest", "Newest wins (by modification time)"), "newest"), (self.strings.get("merge_rule_left", "Left wins"), "left"), (self.strings.get("merge_rule_skip", "Skip conflicts (do not overwrite)"), "skip")]:
             tk.Button(win, text=label, command=lambda v=val: (result.__setitem__("v", v), win.destroy())).pack(fill="x", padx=12, pady=3)
+        self.apply_theme(win)
         self.root.wait_window(win)
         return result["v"]
     def folder_merge(self):
@@ -2868,8 +2903,12 @@ class KavlineApp:
                 else: actions.append(self.strings.get("merge_conflict", "CONFLICT (both changed, not auto-merged): {k}").format(k=k)); self._merge_actions.append(("CONFLICT", left, right, k))
             else: actions.append(self.strings.get("merge_same", "SAME: {k}").format(k=k))
         self.left_lines=actions; self.right_lines=[""]*len(actions); self._panes_are_file_content=False; self.render_diff()
+        to_copy=[a for a in self._merge_actions if a[0]!='CONFLICT']
+        if not to_copy:
+            self.status.config(text=self.strings.get("merge_nothing_to_apply", "Folder Merge: nothing to apply - all files are identical (CONFLICT files are skipped)."))
+            return
         self.status.config(text=self.strings.get("merge_status", "Folder Merge: {n} items. CONFLICT files are NOT overwritten.").format(n=len(actions)))
-        if self.ask_yes_no(self.strings.get("merge_ask_title", "Folder Merge"), self.strings.get("merge_ask", "Apply merge?\n{n} files will be copied.\nCONFLICT files will be skipped.").format(n=len([a for a in self._merge_actions if a[0]!='CONFLICT']))): self.apply_folder_merge()
+        if self.ask_yes_no(self.strings.get("merge_ask_title", "Folder Merge"), self.strings.get("merge_ask", "Apply merge?\n{n} files will be copied.\nCONFLICT files will be skipped.").format(n=len(to_copy))): self.apply_folder_merge()
     def apply_folder_merge(self):
         import shutil; done=0; errors=[]
         for kind, left, right, k in getattr(self, "_merge_actions", []):
@@ -2920,6 +2959,9 @@ class KavlineApp:
                     else: actions.append(self.strings.get("merge_same", "SAME: {k}").format(k=k))
             else: actions.append(self.strings.get("sync_only_target", "ONLY in Target (left alone): {k}").format(k=k))
         self.left_lines=actions; self.right_lines=[""]*len(actions); self._panes_are_file_content=False; self.render_diff()
+        if not self._sync_actions:
+            self.status.config(text=self.strings.get("sync_nothing", "Folder Sync: nothing to copy - target is already up to date."))
+            return
         self.status.config(text=self.strings.get("sync_status", "Folder Sync: {n} files would be copied to Target.").format(n=len(self._sync_actions)))
         if self.ask_yes_no(self.strings.get("sync_ask_title", "Folder Sync"), self.strings.get("sync_ask", "Sync {n} files from Source to Target?\nTarget files WILL be overwritten.").format(n=len(self._sync_actions))):
             import shutil; done=0; errors=[]
@@ -3029,6 +3071,7 @@ class KavlineApp:
         def do_it():
             self.left_lines=self._read_reg_key(e1.get()); self.right_lines=self._read_reg_key(e2.get()); self._panes_are_file_content=False; self.render_diff(); win.destroy(); self.status.config(text=self.strings.get("reg_status", "Registry: {l} left lines vs {r} right lines").format(l=len(self.left_lines), r=len(self.right_lines)))
         tk.Button(win, text=self.strings.get("reg_compare_btn", "Compare"), command=do_it).pack(pady=10)
+        self.apply_theme(win)
     def _read_reg_key(self, path):
         try: import winreg
         except Exception: return [self.strings.get("reg_no_winreg", "[winreg not available]")]
@@ -3197,12 +3240,16 @@ class KavlineApp:
             self._syncing_scroll=True
             try: self.left_text.yview(*args)
             finally: self._syncing_scroll=False
-    def apply_theme(self):
-        t = self.theme; self.root.configure(bg=t["bg"])
+    def apply_theme(self, target=None):
+        t = self.theme
+        root_w = target if target is not None else self.root
+        try: root_w.configure(bg=t["bg"])
+        except Exception: pass
         card_ids = {id(c) for c, *_ in getattr(self, "cards", [])}
         open_ids = {id(ob) for *_, ob, _icon in getattr(self, "cards", [])} if getattr(self, "cards", []) else set()
         nav_ids = {id(b) for b in getattr(self, "home_nav_btns", {}).values()}
         lang_ids = {id(b) for b in getattr(self, "lang_btns", {}).values()}
+        gutter_ids = {id(g) for g in (getattr(self, "left_gutter", None), getattr(self, "right_gutter", None)) if g is not None}
         def walk(w):
             try:
                 cls = w.winfo_class()
@@ -3210,7 +3257,7 @@ class KavlineApp:
             except Exception:
                 return
             try:
-                if cls == "Frame":
+                if cls in ("Frame", "Toplevel"):
                     if id(w) in card_ids:
                         w.configure(bg=t["panel"], highlightbackground=t["border"])
                     else:
@@ -3220,6 +3267,8 @@ class KavlineApp:
                     try: parent = w.nametowidget(w.winfo_parent())
                     except Exception: parent = None
                     w.configure(bg=t["panel"] if (parent is not None and id(parent) in card_ids) else t["bg"], fg=t["text"])
+                elif cls == "Checkbutton":
+                    w.configure(bg=t["bg"], fg=t["text"], activebackground=t["bg"], activeforeground=t["text"], selectcolor=t["panel"])
                 elif cls == "Button":
                     if id(w) in open_ids:
                         w.configure(bg="#D9732B", fg="white", activebackground="#C25E1F")
@@ -3228,9 +3277,22 @@ class KavlineApp:
                     else:
                         w.configure(bg=t["button"], fg=t["button_text"], activebackground=t["accent2"])
                 elif cls == "Entry":
-                    w.configure(bg=t["panel"], fg=t["text"], insertbackground=t["text"], selectbackground=t["accent"], selectforeground="white")
+                    w.configure(
+                        bg=t["panel"], fg=t["text"],
+                        readonlybackground=t["gutter_bg"],
+                        disabledbackground=t["gutter_bg"], disabledforeground=t["muted"],
+                        insertbackground=t["text"],
+                        selectbackground=t["accent"], selectforeground="white",
+                    )
+                elif cls == "Menubutton":
+                    w.configure(bg=t["panel"], fg=t["text"], activebackground=t["border"], activeforeground=t["text"], highlightbackground=t["border"])
+                elif cls == "Canvas":
+                    w.configure(bg=t["bg"], highlightbackground=t["bg"])
                 elif cls == "Text":
-                    w.configure(bg=t["panel"], fg=t["text"], insertbackground=t["text"], selectbackground=t["accent"], selectforeground="white")
+                    if id(w) in gutter_ids:
+                        w.configure(bg=t["gutter_bg"], fg=t["gutter_fg"], insertbackground=t["gutter_fg"], selectbackground=t["accent"], selectforeground="white")
+                    else:
+                        w.configure(bg=t["panel"], fg=t["text"], insertbackground=t["text"], selectbackground=t["accent"], selectforeground="white")
                 elif cls == "Listbox":
                     w.configure(bg=t["panel"], fg=t["text"], selectbackground=t["accent"], selectforeground="white")
                 elif cls == "Scrollbar":
@@ -3240,10 +3302,23 @@ class KavlineApp:
             except Exception:
                 pass
             for ch in kids: walk(ch)
-        walk(self.root)
-        self._refresh_logos()
-        self._update_lang_buttons()
-        self._update_nav_buttons()
+        walk(root_w)
+        if target is None:
+            try:
+                style = ttk.Style(self.root)
+                style.configure("Treeview", background=t["panel"], fieldbackground=t["panel"], foreground=t["text"])
+                style.configure("Treeview.Heading", background=t["bg"], foreground=t["text"])
+                style.map("Treeview", background=[("selected", t["accent"])], foreground=[("selected", "white")])
+            except Exception:
+                pass
+            try:
+                if getattr(self, "_folder_cmp_win", None) is not None and self._folder_cmp_win.winfo_exists():
+                    self._fill_folder_tree()
+            except Exception:
+                pass
+            self._refresh_logos()
+            self._update_lang_buttons()
+            self._update_nav_buttons()
     def toggle_theme(self):
         self.dark_mode = not self.dark_mode; self.theme = DARK if self.dark_mode else LIGHT
         try: self.home_theme_btn.config(text=self.strings["light"] if self.dark_mode else self.strings["dark"])
@@ -3335,6 +3410,11 @@ class KavlineApp:
         except Exception: pass
         try: self._build_menu()
         except Exception: pass
+    def _load_strings_for(self, code):
+        raw = load_locale(code)
+        if self._effective_rtl_for(code):
+            return {k: (_bidi_wrap(v) if isinstance(v, str) else [_bidi_wrap(x) for x in v] if isinstance(v, list) else v) for k, v in raw.items()}
+        return raw
     def set_language(self, code):
         """Single place that changes the language. Called by the sidebar buttons."""
         if code not in ("en", "he", "de", "fr", "ar", "es", "pt", "it", "ru"):
@@ -3344,11 +3424,7 @@ class KavlineApp:
         except Exception: pass
         try: self.lang_var.set(code)
         except Exception: pass
-        raw = load_locale(code)
-        if self._effective_rtl_for(code):
-            self.strings = {k: (_bidi_wrap(v) if isinstance(v, str) else [_bidi_wrap(x) for x in v] if isinstance(v, list) else v) for k, v in raw.items()}
-        else:
-            self.strings = raw
+        self.strings = self._load_strings_for(code)
         try:
             self.apply_language()
         except Exception as e:
@@ -3444,6 +3520,7 @@ class KavlineApp:
             howto.pack(side="bottom", fill="x", padx=10, pady=(0, 4))
             btns.pack(side="bottom", fill="x", padx=10, pady=(8, 0))
             sb.pack(side="right", fill="y"); cv.pack(side="left", fill="both", expand=True)
+            self.apply_theme(win)
         except Exception as e:
             try: self.home_lang_status.config(text=f"Translate error: {e}")
             except Exception: pass
@@ -3818,7 +3895,9 @@ class KavlineApp:
                 if e+1<cur: target=s+1; break
             if target is None: target=blocks[-1][0]+1
         self.left_text.see(f"{target}.0"); self.right_text.see(f"{target}.0")
-        try: self.left_text.mark_set("insert", f"{target}.0")
+        try:
+            self.left_text.mark_set("insert", f"{target}.0")
+            self.right_text.mark_set("insert", f"{target}.0")
         except Exception: pass
     def goto_next_diff(self): self._goto_diff(1)
     def goto_prev_diff(self): self._goto_diff(-1)
@@ -4017,31 +4096,45 @@ class KavlineApp:
         self.left_path, self.right_path, self.left_lines, self.right_lines = lp, rp, ll, rl
         self._panes_are_file_content=True
         self.render_diff(); self.status.config(text=self.strings.get("undone", "Undone"))
+    def _copy_file_safe(self, src, dst, confirm_title, confirm_msg, done_msg):
+        """Shared safe single-file copy: refuses same-file and symlink targets,
+        creates & verifies .bak and undo backups, then copies atomically."""
+        if not getattr(self, "_panes_are_file_content", False):
+            self.status.config(text=self.strings.get("copy_block_not_file", "This pane does not show files - nothing to copy here.")); return False
+        if not src or not dst:
+            return False
+        if _same_file_path(src, dst):
+            self.status.config(text=self.strings.get("same_file", "Both sides are the same file - nothing to copy")); return False
+        if os.path.islink(dst):
+            self.status.config(text=self.strings.get("copy_failed", "Copy failed") + ": destination is a symlink"); return False
+        if not self.ask_yes_no(confirm_title, confirm_msg):
+            return False
+        bak_main = backup_file(dst)
+        if not bak_main or not os.path.exists(bak_main):
+            self.status.config(text=self.strings.get("backup_failed", "Backup failed - the file was not changed")); return False
+        bak_undo = self._push_file_undo(dst)
+        if not bak_undo or not os.path.exists(bak_undo):
+            self.status.config(text=self.strings.get("backup_failed", "Backup failed - the file was not changed")); return False
+        try:
+            _atomic_copy_file(src, dst)
+        except Exception as e:
+            logger.exception("atomic copy failed: %s -> %s", src, dst)
+            self.status.config(text=f"{self.strings.get('copy_failed', 'Copy failed')}: {e}"); return False
+        self.load_and_compare(); self.status.config(text=done_msg); return True
     def copy_left(self):
-        # The panes may show a folder tool while left_path/right_path still
-        # hold a previous file comparison - copying then overwrote a file
-        # the user was no longer looking at.
-        if not getattr(self, "_panes_are_file_content", False):
-            self.status.config(text=self.strings.get("copy_block_not_file", "This pane does not show files - nothing to copy here.")); return
-        if self.right_path and self.left_path:
-            if not self.ask_yes_no(self.strings.get("copy_ask_title", "Overwrite file?"), self.strings.get("copy_ask_rl", "Copy RIGHT over LEFT?\nThe LEFT file will be replaced. A .bak backup is created first.")): return
-            # The message promises a .bak - actually create one, and verify
-            # the undo backup before overwriting.
-            backup_file(self.left_path)
-            bak=self._push_file_undo(self.left_path)
-            if not bak or not os.path.exists(bak):
-                self.status.config(text=self.strings.get("backup_failed", "Backup failed - the file was not changed")); return
-            import shutil; shutil.copy2(self.right_path,self.left_path); self.load_and_compare(); self.status.config(text=self.strings.get("copied_rl", "Copied Right → Left"))
+        return self._copy_file_safe(
+            self.right_path, self.left_path,
+            self.strings.get("copy_ask_title", "Overwrite file?"),
+            self.strings.get("copy_ask_rl", "Copy RIGHT over LEFT?\nThe LEFT file will be replaced. A .bak backup is created first."),
+            self.strings.get("copied_rl", "Copied Right → Left"),
+        )
     def copy_right(self):
-        if not getattr(self, "_panes_are_file_content", False):
-            self.status.config(text=self.strings.get("copy_block_not_file", "This pane does not show files - nothing to copy here.")); return
-        if self.left_path and self.right_path:
-            if not self.ask_yes_no(self.strings.get("copy_ask_title", "Overwrite file?"), self.strings.get("copy_ask_lr", "Copy LEFT over RIGHT?\nThe RIGHT file will be replaced. A .bak backup is created first.")): return
-            backup_file(self.right_path)
-            bak=self._push_file_undo(self.right_path)
-            if not bak or not os.path.exists(bak):
-                self.status.config(text=self.strings.get("backup_failed", "Backup failed - the file was not changed")); return
-            import shutil; shutil.copy2(self.left_path,self.right_path); self.load_and_compare(); self.status.config(text=self.strings.get("copied_lr", "Copied Left → Right"))
+        return self._copy_file_safe(
+            self.left_path, self.right_path,
+            self.strings.get("copy_ask_title", "Overwrite file?"),
+            self.strings.get("copy_ask_lr", "Copy LEFT over RIGHT?\nThe RIGHT file will be replaced. A .bak backup is created first."),
+            self.strings.get("copied_lr", "Copied Left → Right"),
+        )
     def compare_folders(self):
         left=filedialog.askdirectory(title=self.strings.get("dlg_left_folder2", "Left Folder"))
         if not left: return
@@ -4078,7 +4171,9 @@ class KavlineApp:
     def _show_folder_compare_window(self):
         win=getattr(self, "_folder_cmp_win", None)
         if win is not None:
-            try: win.winfo_exists(); win.lift(); self._fill_folder_tree(); return
+            try:
+                if win.winfo_exists():
+                    win.lift(); self.apply_theme(win); self._fill_folder_tree(); return
             except Exception: pass
         win=tk.Toplevel(self.root); win.title(self.strings.get("folder_cmp_title", "Folder Compare")); win.geometry("920x520")
         self._folder_cmp_win=win
@@ -4109,6 +4204,7 @@ class KavlineApp:
             try: win.destroy()
             except Exception: pass
         win.protocol("WM_DELETE_WINDOW", _on_close)
+        self.apply_theme(win)
         self._fill_folder_tree()
     def _fill_folder_tree(self):
         tree=getattr(self, "_folder_cmp_tree", None)
@@ -4140,7 +4236,9 @@ class KavlineApp:
         if k is None: k=str(tree.item(sel[0])["values"][0])
         lp=os.path.join(self._folder_cmp_left, k); rp=os.path.join(self._folder_cmp_right, k)
         if os.path.isfile(lp) and os.path.isfile(rp):
-            self.left_path=lp; self.right_path=rp; self.load_and_compare(); self.goto_section("compare")
+            self.left_path=lp; self.right_path=rp
+            self.open_tool("Text")
+            self.load_and_compare()
         else:
             self.status.config(text=self.strings.get("folder_cmp_one_side", "File exists on one side only - nothing to compare."))
     def _build_menu(self):
@@ -4215,6 +4313,7 @@ class KavlineApp:
             def _done(): dlg.destroy()
             tk.Button(btns, text=button_label, width=12, padx=12, pady=4, command=_done).pack(side="left", padx=4)
             dlg.bind("<Return>", lambda e: _done()); dlg.bind("<Escape>", lambda e: _done())
+            self.apply_theme(dlg)
             try:
                 dlg.update_idletasks()
                 x = self.root.winfo_x() + (self.root.winfo_width() - dlg.winfo_width()) // 2
@@ -4260,6 +4359,7 @@ class KavlineApp:
             for _cmd, _txt in order:
                 tk.Button(btns, text=_txt, width=12, padx=12, pady=4, command=_cmd).pack(side="left", padx=4)
             dlg.bind("<Return>", lambda e: _yes()); dlg.bind("<Escape>", lambda e: _no())
+            self.apply_theme(dlg)
             try:
                 dlg.update_idletasks()
                 x = self.root.winfo_x() + (self.root.winfo_width() - dlg.winfo_width()) // 2
@@ -4288,6 +4388,7 @@ class KavlineApp:
             for _cmd, _txt in order:
                 tk.Button(btns, text=_txt, width=12, padx=12, pady=4, command=_cmd).pack(side="left", padx=4)
             dlg.bind("<Return>", lambda e: _save()); dlg.bind("<Escape>", lambda e: _cancel())
+            self.apply_theme(dlg)
             try:
                 dlg.update_idletasks()
                 x = self.root.winfo_x() + (self.root.winfo_width() - dlg.winfo_width()) // 2
@@ -4314,20 +4415,31 @@ class KavlineApp:
         """Tool-window reset: clear the current comparison (both panes + Merge base + status).
         Does NOT touch the recent list or the counters."""
         if not self.ask_yes_no("Kavline", self.strings.get("reset_view_confirm", "Clear the current comparison?")): return
-        self.left_path=""; self.right_path=""; self.left_lines=[]; self.right_lines=[]; self._panes_are_file_content=False; self.left_endings=None; self.right_endings=None
-        if hasattr(self, "base_path"): self.base_path=""
-        if hasattr(self, "base_lines"): self.base_lines=[]
-        try: self.left_text.delete("1.0","end"); self.right_text.delete("1.0","end")
-        except Exception: pass
+        for _side in ("left", "right", "merged"):
+            if not self._confirm_discard_pane(_side, self.strings.get("close_ask", "Save changes before closing?")): return
+        self.left_path=""; self.right_path=""; self.left_lines=[]; self.right_lines=[]
+        self._panes_are_file_content=False; self.left_endings=None; self.right_endings=None
+        self.left_encoding="utf-8"; self.right_encoding="utf-8"
+        self.left_newline="\n"; self.right_newline="\n"
+        self.left_ends_with_newline=False; self.right_ends_with_newline=False
+        self.left_truncated=False; self.right_truncated=False
+        self.left_dirty=False; self.right_dirty=False; self.merged_dirty=False
+        self.base_path=""; self.base_lines=[]; self.base_truncated=False; self.merged_lines=[]
+        self._undo_stack=[]; self._diff_blocks=[]; self._left_display_map=[]; self._right_display_map=[]
+        for _txt in (getattr(self, "left_text", None), getattr(self, "right_text", None), getattr(self, "merged_text", None)):
+            if _txt is None: continue
+            try:
+                _txt.config(state="normal"); _txt.delete("1.0", "end"); _txt.edit_modified(False)
+            except Exception: pass
         try: self.left_label.config(text=self.strings.get("left","LEFT")); self.right_label.config(text=self.strings.get("right","RIGHT"))
         except Exception: pass
         try: self.status.config(text=self.strings.get("ready","Ready - Open two files or two folders"))
         except Exception: pass
-        try: self.render_diff()
+        try: self.render_diff(); self._update_gutters()
         except Exception: pass
-    def export_html(self):
-        p=filedialog.asksaveasfilename(defaultextension=".html", filetypes=[("HTML","*.html"),("All","*.*")])
-        if not p: return
+    def export_html(self, path=None):
+        p = path if path is not None else filedialog.asksaveasfilename(defaultextension=".html", filetypes=[("HTML","*.html"),("All","*.*")])
+        if not p: return None
         left_cmp=self.left_lines; right_cmp=self.right_lines
         if getattr(self, "ignore_ws_var", None) is not None and self.ignore_ws_var.get():
             left_cmp=[re.sub(r"\s+", " ", l).strip() for l in left_cmp]; right_cmp=[re.sub(r"\s+", " ", l).strip() for l in right_cmp]
@@ -4345,11 +4457,22 @@ class KavlineApp:
                 for k in range(max(i2-i1, j2-j1)):
                     l=self.left_lines[i1+k] if i1+k<i2 else ""; r=self.right_lines[j1+k] if j1+k<j2 else ""
                     rows.append(("mod", l, r))
+        total_rows=len(rows)
+        truncated=total_rows>5000
         rows=rows[:5000]
         body="".join(f'<tr class="{c}"><td>{html.escape(l)}</td><td>{html.escape(r)}</td></tr>' for c, l, r in rows)
-        html_doc=f"""<html><head><meta charset="utf-8"><title>{self.strings.get("html_title", "Kavline Report")}</title><style>body{{font-family:Segoe UI;background:#F8FAFC}} table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #E5E7EB;padding:4px 8px;vertical-align:top;white-space:pre-wrap;word-break:break-word}} .add td{{background:#DCFCE7}} .del td{{background:#FFE4E6}} .mod td{{background:#FBEAD9}} .equal td{{background:white}}</style></head><body><h2>◆ {self.strings.get("html_title", "Kavline Report")} - {VERSION}</h2><p>{self.strings.get("html_offline", "100% Offline")} | {datetime.now()}</p><table><tr><th>LEFT: {html.escape(self.left_path)}</th><th>RIGHT: {html.escape(self.right_path)}</th></tr>{body}</table></body></html>"""
+        dir_attr="rtl" if self._effective_rtl() else "ltr"
+        trunc_banner=""
+        if truncated:
+            note=self.strings.get("html_truncated_note", "Showing the first 5000 of {n} lines").format(n=total_rows)
+            trunc_banner=f'<p style="color:#9A3412;font-weight:bold">{html.escape(note)}</p>'
+        html_doc=f"""<html dir="{dir_attr}"><head><meta charset="utf-8"><title>{self.strings.get("html_title", "Kavline Report")}</title><style>body{{font-family:Segoe UI;background:#F8FAFC}} table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #E5E7EB;padding:4px 8px;vertical-align:top;white-space:pre-wrap;word-break:break-word}} .add td{{background:#DCFCE7}} .del td{{background:#FFE4E6}} .mod td{{background:#FBEAD9}} .equal td{{background:white}}</style></head><body><h2>◆ {self.strings.get("html_title", "Kavline Report")} - {VERSION}</h2><p>{self.strings.get("html_offline", "100% Offline")} | {datetime.now()}</p>{trunc_banner}<table><tr><th>LEFT: {html.escape(self.left_path)}</th><th>RIGHT: {html.escape(self.right_path)}</th></tr>{body}</table></body></html>"""
         _atomic_write(p, html_doc)
-        self.status.config(text=self.strings.get("exported", "Exported to {p}").format(p=p))
+        msg=self.strings.get("exported", "Exported to {p}").format(p=p)
+        if truncated:
+            msg+=" | "+self.strings.get("export_truncated", "Export truncated to 5000 lines - full comparison has {n} lines.").format(n=total_rows)
+        self.status.config(text=msg)
+        return p
 if __name__=="__main__":
     # CLI: kavline.py left.txt right.txt
     _dnd=False

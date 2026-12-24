@@ -1,0 +1,18 @@
+[project]
+name = "kavline"
+version = "1.0.0"
+description = "Offline side-by-side file and folder comparison tool built with Python and Tkinter."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+images = ["Pillow>=10.0"]
+pdf = ["pypdf>=4.0"]
+dnd = ["tkinterdnd2>=0.3"]
+all = ["Pillow>=10.0", "pypdf>=4.0", "tkinterdnd2>=0.3"]
+dev = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"

@@ -1,0 +1,7 @@
+# Optional runtime dependencies for Kavline.
+# Core Kavline runs on Python 3.10+ stdlib + Tkinter only.
+# Note: python-bidi is NOT required (Tkinter handles BiDi natively on Windows).
+
+Pillow>=10.0        # Image dimensions, metadata, and pixel comparison
+pypdf>=4.0          # Accurate PDF text extraction (ToUnicode / Hebrew / compressed streams)
+tkinterdnd2>=0.3    # Drag-and-drop files onto the Kavline window
