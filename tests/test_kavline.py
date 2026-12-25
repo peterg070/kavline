@@ -974,3 +974,16 @@ def test_fs_backup_file_and_cleanup_undo_dir(tmp_path):
     assert Path(bak).exists()
 
     cleanup_undo_dir()
+
+
+def test_encoding_lines_and_line_endings(tmp_path):
+    from kavline.core.encoding import encode_lines, line_endings_for
+
+    sample = tmp_path / "lines.txt"
+    sample.write_bytes(b"a\r\nb\n")
+
+    endings = line_endings_for(str(sample), "utf-8")
+    assert endings == ["\r\n", "\n"]
+
+    encoded = encode_lines(["a", "b"], "utf-8", "\n", True)
+    assert encoded == b"a\nb\n"
