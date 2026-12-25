@@ -742,3 +742,22 @@ def test_compare_directories_in_background(tmp_path):
     assert payload[0]["only_left"] == ["only_l.txt"]
     assert payload[0]["only_right"] == ["only_r.txt"]
     assert payload[0]["cancelled"] is False
+
+
+def test_compare_directories_in_background_cancel(tmp_path):
+    from kavline.core.worker import compare_directories_in_background
+
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    (left / "a.txt").write_text("1", encoding="utf-8")
+    (right / "b.txt").write_text("2", encoding="utf-8")
+
+    payload = []
+    worker = compare_directories_in_background(str(left), str(right), payload.append)
+    worker.abort()
+    worker.join(timeout=5)
+    assert worker.cancel_token.is_set()
+    if payload:
+        assert payload[0]["cancelled"] is True
