@@ -2,6 +2,7 @@
 from tkinter import messagebox
 from typing import Any, Callable, Optional
 from kavline.core.export import export_html_report
+from kavline.core.merge import three_way_merge
 from kavline.core.worker import TaskWorker, compare_directories_in_background, inspect_documents_in_background, scan_directory_in_background
 
 
@@ -156,3 +157,7 @@ class KavlineApp:
             ignore_case=ignore_case,
             strings=strings,
         )
+
+
+    def merge_three_way(self, base, left, right):
+        return three_way_merge(base, left, right)

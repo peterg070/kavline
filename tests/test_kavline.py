@@ -850,3 +850,11 @@ def test_kavline_app_export_report(tmp_path):
     assert out_file.exists()
     assert "line1" in out_file.read_text(encoding="utf-8")
     assert result is not None or out_file.stat().st_size > 0
+
+
+def test_kavline_app_merge_three_way():
+    from kavline.ui.app import KavlineApp
+
+    app = KavlineApp.__new__(KavlineApp)
+    merged = app.merge_three_way(["a\n", "b\n"], ["a\n", "b2\n"], ["a\n", "b\n"])
+    assert any("b2" in str(item) for item in (merged if isinstance(merged, (list, tuple)) else [merged]))
