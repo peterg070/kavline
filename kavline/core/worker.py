@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import threading
 from typing import Any, Callable, Optional
 
@@ -95,6 +96,55 @@ def scan_directory_in_background(
             except OSError:
                 continue
         return sorted(entries)
+
+    worker = TaskWorker(task=_task, callback=callback, on_error=on_error)
+    worker.start()
+    return worker
+
+
+def compare_directories_in_background(
+    left_root: str,
+    right_root: str,
+    callback,
+    on_error=None,
+    *,
+    follow_symlinks: bool = False,
+) -> TaskWorker:
+    def _collect(root: str, cancel_token) -> set[str]:
+        base = Path(root)
+        rels: set[str] = set()
+        stack = [base]
+        while stack and not cancel_token.is_set():
+            current = stack.pop()
+            try:
+                with os.scandir(current) as it:
+                    for entry in it:
+                        if cancel_token.is_set():
+                            break
+                        if entry.is_symlink() and not follow_symlinks:
+                            continue
+                        entry_path = Path(entry.path)
+                        if entry.is_dir(follow_symlinks=follow_symlinks):
+                            stack.append(entry_path)
+                        else:
+                            rels.add(entry_path.relative_to(base).as_posix())
+            except OSError:
+                continue
+        return rels
+
+    def _task(cancel_token):
+        left_files = _collect(left_root, cancel_token)
+        if cancel_token.is_set():
+            return {"only_left": [], "only_right": [], "common": [], "cancelled": True}
+        right_files = _collect(right_root, cancel_token)
+        if cancel_token.is_set():
+            return {"only_left": [], "only_right": [], "common": [], "cancelled": True}
+        return {
+            "only_left": sorted(left_files - right_files),
+            "only_right": sorted(right_files - left_files),
+            "common": sorted(left_files & right_files),
+            "cancelled": False,
+        }
 
     worker = TaskWorker(task=_task, callback=callback, on_error=on_error)
     worker.start()

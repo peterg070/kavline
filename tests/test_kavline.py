@@ -719,3 +719,26 @@ def test_scan_directory_in_background_and_cancel(tmp_path):
     worker_cancel.abort()
     worker_cancel.join(timeout=5)
     assert worker_cancel.cancel_token.is_set()
+
+
+def test_compare_directories_in_background(tmp_path):
+    from kavline.core.worker import compare_directories_in_background
+
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    (left / "same.txt").write_text("1", encoding="utf-8")
+    (left / "only_l.txt").write_text("2", encoding="utf-8")
+    (right / "same.txt").write_text("1", encoding="utf-8")
+    (right / "only_r.txt").write_text("3", encoding="utf-8")
+
+    payload = []
+    worker = compare_directories_in_background(str(left), str(right), payload.append)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert len(payload) == 1
+    assert payload[0]["common"] == ["same.txt"]
+    assert payload[0]["only_left"] == ["only_l.txt"]
+    assert payload[0]["only_right"] == ["only_r.txt"]
+    assert payload[0]["cancelled"] is False
