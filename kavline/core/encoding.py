@@ -221,3 +221,37 @@ def line_endings_for(path: str, encoding: str) -> list[str] | None:
     except Exception:
         return None
     return endings
+
+
+# --- Phase 5: single-pass document metadata ---
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class LoadedDocument:
+    path: str
+    size: int
+    encoding: str
+    newline: str
+    ends_with_newline: bool
+    is_binary: bool
+    has_mixed_newlines: bool
+
+
+def load_document_metadata(path: str) -> LoadedDocument:
+    p = Path(path)
+    size = p.stat().st_size if p.exists() else 0
+    is_binary = looks_binary(path)
+    encoding = detect_encoding(path)
+    newline = detect_newline(path)
+    ends_with_newline = file_ends_with_newline(path, encoding)
+    mixed = has_mixed_newlines(path, encoding)
+    return LoadedDocument(
+        path=path,
+        size=size,
+        encoding=encoding,
+        newline=newline,
+        ends_with_newline=ends_with_newline,
+        is_binary=is_binary,
+        has_mixed_newlines=mixed,
+    )
