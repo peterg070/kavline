@@ -12,6 +12,8 @@ from unittest import mock
 
 import pytest
 
+from kavline.core.worker import TaskWorker
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TEST_FILES = ROOT / "test_files"
 
@@ -525,3 +527,36 @@ def test_phase2_background_worker_and_cancellation(app, tmp_path):
         return "completed"
     assert background_task(token) == "cancelled"
 
+def test_task_worker_lifecycle():
+    # 1. Cancellation
+    cancelled_results = []
+
+    def cancellable_task(cancel_token):
+        while not cancel_token.wait(timeout=0.05):
+            pass
+        return "cancelled"
+
+    worker = TaskWorker(task=cancellable_task, callback=cancelled_results.append)
+    worker.start()
+    worker.abort()
+    worker.join(timeout=2.0)
+
+    assert not worker.thread.is_alive()
+    assert cancelled_results == []
+    assert worker.error is None
+
+    # 2. Completion
+    completed_results = []
+
+    def normal_task(cancel_token):
+        if cancel_token.is_set():
+            return None
+        return "done"
+
+    done_worker = TaskWorker(task=normal_task, callback=completed_results.append)
+    done_worker.start()
+    done_worker.join(timeout=2.0)
+
+    assert not done_worker.thread.is_alive()
+    assert completed_results == ["done"]
+    assert done_worker.error is None
