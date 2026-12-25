@@ -987,3 +987,22 @@ def test_encoding_lines_and_line_endings(tmp_path):
 
     encoded = encode_lines(["a", "b"], "utf-8", "\n", True)
     assert encoded == b"a\nb\n"
+
+
+def test_encoding_and_fs_remaining_helpers(tmp_path):
+    from pathlib import Path
+    from kavline.core.encoding import encode_lines_keep_endings, split_bytes_lines, utf16_bom_for
+    from kavline.core.fs import undo_backup_dir
+
+    bom, enc = utf16_bom_for(str(tmp_path / "doc.txt"))
+    assert isinstance(bom, bytes)
+    assert isinstance(enc, str)
+
+    parts = split_bytes_lines(b"a\r\nb\n")
+    assert parts == [b"a\r\n", b"b\n"]
+
+    encoded = encode_lines_keep_endings(["a", "b"], "utf-8", "\n", False, ["\n", ""])
+    assert encoded == b"a\nb"
+
+    undo_dir = undo_backup_dir()
+    assert Path(undo_dir).exists()
