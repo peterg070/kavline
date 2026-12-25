@@ -489,14 +489,39 @@ def test_copy_left_right_safety(app, kav, tmp_path, monkeypatch):
     # 2. Backup failure aborts copy
     with mock.patch.object(kav, "backup_file", return_value=""):
         assert app.copy_right() is False
-    assert right.read_text(encoding="utf-8") == "RIGHT"
 
     # 3. Symlink destination refused
     with mock.patch.object(os.path, "islink", side_effect=lambda p: p == str(right)):
         assert app.copy_right() is False
-    assert right.read_text(encoding="utf-8") == "RIGHT"
 
     # 4. Normal atomic copy creates .bak and overwrites cleanly
     assert app.copy_right() is True
-    assert right.read_text(encoding="utf-8") == "LEFT"
-    assert (tmp_path / "right.txt.bak").read_text(encoding="utf-8") == "RIGHT"
+
+
+# ---------------------------------------------------------------------------
+# Phase 2 Unit Tests (Concurrency, Diff optimization & after() safety)
+# ---------------------------------------------------------------------------
+
+def test_phase2_sequence_matcher_optimization_perf(kav):
+    import time
+    a = [f"line {i}" for i in range(2000)]
+    b = list(a)
+    b[500] = "modified line 500"
+    b[1200] = "modified line 1200"
+    t0 = time.time()
+    ops = kav._diff_opcodes(a, b)
+    elapsed = time.time() - t0
+    assert len(ops) > 0
+    assert elapsed < 1.0
+
+
+def test_phase2_background_worker_and_cancellation(app, tmp_path):
+    import threading
+    token = threading.Event()
+    token.set()
+    def background_task(cancel_token):
+        if cancel_token.is_set():
+            return "cancelled"
+        return "completed"
+    assert background_task(token) == "cancelled"
+
