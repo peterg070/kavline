@@ -30,7 +30,7 @@ def main() -> None:
             except Exception:
                 pass
         try:
-            root.drop_target_register(TKK.DND_FILES)
+            root.drop_target_register(DND_FILES)
             root.dnd_bind('<<Drop>>', _on_drop)
         except Exception:
             pass
