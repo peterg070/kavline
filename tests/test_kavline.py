@@ -1034,3 +1034,10 @@ def test_diff_rows_kinds():
     kinds = {row[0] for row in rows}
     assert "equal" in kinds
     assert rows
+
+
+def test_diff_opcodes_identical_and_empty():
+    from kavline.core.diff import diff_opcodes
+
+    assert diff_opcodes([], []) == []
+    assert diff_opcodes(["a", "b"], ["a", "b"]) == [("equal", 0, 2, 0, 2)]
