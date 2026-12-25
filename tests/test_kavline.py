@@ -1006,3 +1006,22 @@ def test_encoding_and_fs_remaining_helpers(tmp_path):
 
     undo_dir = undo_backup_dir()
     assert Path(undo_dir).exists()
+
+
+
+def test_diff_and_init_helpers():
+    from kavline.core.diff import diff_opcodes, diff_rows, normalize_lines
+    from kavline.core.init import init_app_environment
+
+    assert callable(init_app_environment)
+
+    left = normalize_lines(["a  ", "b	"])
+    right = normalize_lines(["a", "c"])
+    assert len(left) == 2
+    assert len(right) == 2
+
+    opcodes = diff_opcodes(left, right)
+    assert any(op[0] != "equal" for op in opcodes)
+
+    rows = diff_rows(left, right)
+    assert len(rows) >= 2
