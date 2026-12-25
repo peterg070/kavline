@@ -1,0 +1,1 @@
+Read ROADMAP.md first. Work one small step at a time, keep existing functionality intact, and run py_compile or pytest after every change.
