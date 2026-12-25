@@ -1,6 +1,7 @@
 """UI orchestration and main Application controller."""
 from tkinter import messagebox
 from typing import Any, Callable, Optional
+from kavline.core.export import export_html_report
 from kavline.core.worker import TaskWorker, compare_directories_in_background, inspect_documents_in_background, scan_directory_in_background
 
 
@@ -129,3 +130,29 @@ class KavlineApp:
         )
         self.active_worker = worker
         return worker
+
+
+    def export_report(
+        self,
+        left_path: str,
+        right_path: str,
+        left_lines,
+        right_lines,
+        output_path: str,
+        *,
+        rtl: bool = False,
+        ignore_ws: bool = False,
+        ignore_case: bool = False,
+        strings=None,
+    ):
+        return export_html_report(
+            left_path,
+            right_path,
+            left_lines,
+            right_lines,
+            output_path,
+            rtl=rtl,
+            ignore_ws=ignore_ws,
+            ignore_case=ignore_case,
+            strings=strings,
+        )

@@ -833,3 +833,20 @@ def test_kavline_app_start_directory_scan(tmp_path):
 
     assert app.active_worker is worker
     assert len(results) == 1
+
+
+def test_kavline_app_export_report(tmp_path):
+    from kavline.ui.app import KavlineApp
+
+    out_file = tmp_path / "report.html"
+    app = KavlineApp.__new__(KavlineApp)
+    result = app.export_report(
+        "a.txt",
+        "b.txt",
+        ["line1\n"],
+        ["line2\n"],
+        str(out_file),
+    )
+    assert out_file.exists()
+    assert "line1" in out_file.read_text(encoding="utf-8")
+    assert result is not None or out_file.stat().st_size > 0
