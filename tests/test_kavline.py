@@ -1025,3 +1025,12 @@ def test_diff_and_init_helpers():
 
     rows = diff_rows(left, right)
     assert len(rows) >= 2
+
+
+def test_diff_rows_kinds():
+    from kavline.core.diff import diff_rows
+
+    rows = diff_rows(["same", "old"], ["same", "new", "added"])
+    kinds = {row[0] for row in rows}
+    assert "equal" in kinds
+    assert rows
