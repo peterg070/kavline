@@ -890,3 +890,17 @@ def test_kavline_app_export_report_rtl_and_truncation(tmp_path):
     content = out_file.read_text(encoding="utf-8")
     assert out_file.exists()
     assert 'dir="rtl"' in content
+
+
+def test_fs_atomic_write_and_metadata_round_trip(tmp_path):
+    from kavline.core.encoding import load_document_metadata
+    from kavline.core.fs import atomic_write
+
+    target = tmp_path / "doc.txt"
+    atomic_write(str(target), "alpha\nbeta\n", encoding="utf-8")
+
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "alpha\nbeta\n"
+
+    meta = load_document_metadata(str(target))
+    assert meta is not None
