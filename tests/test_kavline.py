@@ -935,3 +935,16 @@ def test_encoding_and_fs_path_helpers(tmp_path):
     assert same_file_path(str(txt), str(tmp_path / "." / "sample.txt")) is True
     assert folders_overlap(str(tmp_path), str(tmp_path / "sub")) is True
     assert folders_overlap(str(tmp_path / "a"), str(tmp_path / "b")) is False
+
+
+def test_fs_atomic_copy_and_symlink_guard(tmp_path):
+    from kavline.core.fs import atomic_copy_file, path_below_has_symlink
+
+    src = tmp_path / "src.txt"
+    dst = tmp_path / "dst.txt"
+    src.write_text("payload\n", encoding="utf-8")
+
+    atomic_copy_file(str(src), str(dst))
+    assert dst.exists()
+    assert dst.read_text(encoding="utf-8") == "payload\n"
+    assert path_below_has_symlink(str(tmp_path), "dst.txt") is False
