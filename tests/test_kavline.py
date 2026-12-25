@@ -904,3 +904,15 @@ def test_fs_atomic_write_and_metadata_round_trip(tmp_path):
 
     meta = load_document_metadata(str(target))
     assert meta is not None
+
+
+def test_fs_backup_for_undo_round_trip(tmp_path):
+    from pathlib import Path
+    from kavline.core.fs import backup_for_undo
+
+    src = tmp_path / "sample.txt"
+    src.write_text("v1\n", encoding="utf-8")
+
+    backup_path = backup_for_undo(str(src))
+    assert backup_path
+    assert Path(backup_path).exists()
