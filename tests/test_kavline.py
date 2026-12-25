@@ -761,3 +761,23 @@ def test_compare_directories_in_background_cancel(tmp_path):
     assert worker.cancel_token.is_set()
     if payload:
         assert payload[0]["cancelled"] is True
+
+
+def test_kavline_app_start_directory_comparison(tmp_path):
+    from kavline.ui.app import KavlineApp
+
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+    (left / "same.txt").write_text("ok", encoding="utf-8")
+    (right / "same.txt").write_text("ok", encoding="utf-8")
+    (right / "extra.txt").write_text("new", encoding="utf-8")
+
+    app = KavlineApp.__new__(KavlineApp)
+    results = []
+    worker = app.start_directory_comparison(str(left), str(right), results.append)
+    worker.join(timeout=5)
+    assert len(results) == 1
+    assert results[0]["common"] == ["same.txt"]
+    assert results[0]["only_right"] == ["extra.txt"]

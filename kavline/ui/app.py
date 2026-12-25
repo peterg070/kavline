@@ -1,7 +1,7 @@
 """UI orchestration and main Application controller."""
 from tkinter import messagebox
 from typing import Any, Callable, Optional
-from kavline.core.worker import TaskWorker
+from kavline.core.worker import TaskWorker, compare_directories_in_background
 
 
 class KavlineApp:
@@ -72,4 +72,22 @@ class KavlineApp:
             _compare,
             callback or (lambda _res: None),
             on_error=on_error,
+        )
+
+
+    def start_directory_comparison(
+        self,
+        left_root: str,
+        right_root: str,
+        callback: Callable[[Any], None],
+        on_error: Optional[Callable[[Exception], None]] = None,
+        *,
+        follow_symlinks: bool = False,
+    ) -> TaskWorker:
+        return compare_directories_in_background(
+            left_root,
+            right_root,
+            callback,
+            on_error=on_error,
+            follow_symlinks=follow_symlinks,
         )
