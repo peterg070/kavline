@@ -1,3 +1,4 @@
+import os
 import threading
 from typing import Any, Callable, Optional
 
@@ -62,6 +63,38 @@ def inspect_documents_in_background(
                 break
             results.append(load_document_metadata(path))
         return results
+
+    worker = TaskWorker(task=_task, callback=callback, on_error=on_error)
+    worker.start()
+    return worker
+
+
+def scan_directory_in_background(
+    root: str,
+    callback,
+    on_error=None,
+    *,
+    follow_symlinks: bool = False,
+) -> TaskWorker:
+    def _task(cancel_token):
+        entries: list[str] = []
+        stack = [root]
+        while stack and not cancel_token.is_set():
+            current = stack.pop()
+            try:
+                with os.scandir(current) as it:
+                    for entry in it:
+                        if cancel_token.is_set():
+                            break
+                        if entry.is_symlink() and not follow_symlinks:
+                            continue
+                        if entry.is_dir(follow_symlinks=follow_symlinks):
+                            stack.append(entry.path)
+                        else:
+                            entries.append(entry.path)
+            except OSError:
+                continue
+        return sorted(entries)
 
     worker = TaskWorker(task=_task, callback=callback, on_error=on_error)
     worker.start()

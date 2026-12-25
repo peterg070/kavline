@@ -698,3 +698,24 @@ def test_inspect_documents_in_background_and_cancel(tmp_path):
     worker_cancel.abort()
     worker_cancel.join(timeout=5)
     assert worker_cancel.cancel_token.is_set()
+
+
+def test_scan_directory_in_background_and_cancel(tmp_path):
+    from kavline.core.worker import scan_directory_in_background
+
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    (sub / "b.txt").write_text("b", encoding="utf-8")
+
+    found = []
+    worker = scan_directory_in_background(str(tmp_path), found.extend)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert len(found) == 2
+
+    cancelled = []
+    worker_cancel = scan_directory_in_background(str(tmp_path), cancelled.extend)
+    worker_cancel.abort()
+    worker_cancel.join(timeout=5)
+    assert worker_cancel.cancel_token.is_set()
