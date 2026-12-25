@@ -803,3 +803,18 @@ def test_kavline_app_replaces_active_worker_on_comparison(tmp_path):
     assert previous.cancel_token.is_set()
     assert app.active_worker is worker
     assert results == [{"only_left": [], "only_right": [], "common": [], "cancelled": False}]
+
+
+def test_kavline_app_start_document_inspection(tmp_path):
+    from kavline.ui.app import KavlineApp
+
+    sample = tmp_path / "sample.txt"
+    sample.write_text("hello\nworld\n", encoding="utf-8")
+
+    app = KavlineApp.__new__(KavlineApp)
+    results = []
+    worker = app.start_document_inspection([str(sample)], results.append)
+    worker.join(timeout=5)
+
+    assert app.active_worker is worker
+    assert len(results) == 1
