@@ -948,3 +948,15 @@ def test_fs_atomic_copy_and_symlink_guard(tmp_path):
     assert dst.exists()
     assert dst.read_text(encoding="utf-8") == "payload\n"
     assert path_below_has_symlink(str(tmp_path), "dst.txt") is False
+
+
+def test_encoding_newline_and_encode_helpers(tmp_path):
+    from kavline.core.encoding import encode_text, file_ends_with_newline, has_mixed_newlines
+
+    mixed = tmp_path / "mixed.txt"
+    mixed.write_bytes(b"a\r\nb\n")
+    assert has_mixed_newlines(str(mixed), "utf-8") is True
+    assert file_ends_with_newline(str(mixed), "utf-8") is True
+
+    encoded = encode_text("hello\n", "utf-8")
+    assert encoded == b"hello\n"
