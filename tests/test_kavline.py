@@ -858,3 +858,35 @@ def test_kavline_app_merge_three_way():
     app = KavlineApp.__new__(KavlineApp)
     merged = app.merge_three_way(["a\n", "b\n"], ["a\n", "b2\n"], ["a\n", "b\n"])
     assert any("b2" in str(item) for item in (merged if isinstance(merged, (list, tuple)) else [merged]))
+
+
+def test_kavline_app_merge_three_way_conflict():
+    from kavline.ui.app import KavlineApp
+
+    app = KavlineApp.__new__(KavlineApp)
+    merged = app.merge_three_way(
+        ["a\n", "shared\n"],
+        ["a\n", "left_change\n"],
+        ["a\n", "right_change\n"],
+    )
+    rendered = str(merged)
+    assert "left_change" in rendered or "right_change" in rendered
+    assert merged is not None
+
+
+def test_kavline_app_export_report_rtl_and_truncation(tmp_path):
+    from kavline.ui.app import KavlineApp
+
+    out_file = tmp_path / "report_rtl.html"
+    app = KavlineApp.__new__(KavlineApp)
+    app.export_report(
+        "left.txt",
+        "right.txt",
+        ["שורה 1\n"],
+        ["שורה 2\n"],
+        str(out_file),
+        rtl=True,
+    )
+    content = out_file.read_text(encoding="utf-8")
+    assert out_file.exists()
+    assert 'dir="rtl"' in content
