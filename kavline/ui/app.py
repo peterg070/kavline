@@ -19,7 +19,7 @@ class KavlineApp:
             fn()
 
     def cancel_active_worker(self) -> None:
-        worker = self.active_worker
+        worker = getattr(self, "active_worker", None)
         if worker is not None:
             worker.abort()
             self.active_worker = None
@@ -84,10 +84,13 @@ class KavlineApp:
         *,
         follow_symlinks: bool = False,
     ) -> TaskWorker:
-        return compare_directories_in_background(
+        self.cancel_active_worker()
+        worker = compare_directories_in_background(
             left_root,
             right_root,
             callback,
             on_error=on_error,
             follow_symlinks=follow_symlinks,
         )
+        self.active_worker = worker
+        return worker

@@ -781,3 +781,25 @@ def test_kavline_app_start_directory_comparison(tmp_path):
     assert len(results) == 1
     assert results[0]["common"] == ["same.txt"]
     assert results[0]["only_right"] == ["extra.txt"]
+
+
+def test_kavline_app_replaces_active_worker_on_comparison(tmp_path):
+    from kavline.core.worker import TaskWorker
+    from kavline.ui.app import KavlineApp
+
+    left = tmp_path / "left"
+    right = tmp_path / "right"
+    left.mkdir()
+    right.mkdir()
+
+    app = KavlineApp.__new__(KavlineApp)
+    previous = TaskWorker(task=lambda _token: "old", callback=lambda _res: None)
+    app.active_worker = previous
+
+    results = []
+    worker = app.start_directory_comparison(str(left), str(right), results.append)
+    worker.join(timeout=5)
+
+    assert previous.cancel_token.is_set()
+    assert app.active_worker is worker
+    assert results == [{"only_left": [], "only_right": [], "common": [], "cancelled": False}]
