@@ -818,3 +818,18 @@ def test_kavline_app_start_document_inspection(tmp_path):
 
     assert app.active_worker is worker
     assert len(results) == 1
+
+
+def test_kavline_app_start_directory_scan(tmp_path):
+    from kavline.ui.app import KavlineApp
+
+    (tmp_path / "a.txt").write_text("1", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("2", encoding="utf-8")
+
+    app = KavlineApp.__new__(KavlineApp)
+    results = []
+    worker = app.start_directory_scan(str(tmp_path), results.append)
+    worker.join(timeout=5)
+
+    assert app.active_worker is worker
+    assert len(results) == 1

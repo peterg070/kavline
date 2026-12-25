@@ -1,7 +1,7 @@
 """UI orchestration and main Application controller."""
 from tkinter import messagebox
 from typing import Any, Callable, Optional
-from kavline.core.worker import TaskWorker, compare_directories_in_background, inspect_documents_in_background
+from kavline.core.worker import TaskWorker, compare_directories_in_background, inspect_documents_in_background, scan_directory_in_background
 
 
 class KavlineApp:
@@ -107,6 +107,25 @@ class KavlineApp:
             paths,
             callback,
             on_error=on_error,
+        )
+        self.active_worker = worker
+        return worker
+
+
+    def start_directory_scan(
+        self,
+        root: str,
+        callback: Callable[[Any], None],
+        on_error: Optional[Callable[[Exception], None]] = None,
+        *,
+        follow_symlinks: bool = False,
+    ) -> TaskWorker:
+        self.cancel_active_worker()
+        worker = scan_directory_in_background(
+            root,
+            callback,
+            on_error=on_error,
+            follow_symlinks=follow_symlinks,
         )
         self.active_worker = worker
         return worker
