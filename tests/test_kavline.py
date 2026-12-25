@@ -652,3 +652,17 @@ def test_kavline_app_worker_start_cancel_and_error():
     assert not w_err.is_alive()
     assert len(errors) == 1
     assert isinstance(errors[0], RuntimeError)
+
+
+def test_load_document_metadata_single_pass(tmp_path):
+    from kavline.core.encoding import LoadedDocument, load_document_metadata
+
+    sample = tmp_path / "sample.txt"
+    sample.write_text("line1\r\nline2\n", encoding="utf-8")
+
+    doc = load_document_metadata(str(sample))
+    assert isinstance(doc, LoadedDocument)
+    assert doc.path == str(sample)
+    assert doc.size > 0
+    assert doc.is_binary is False
+    assert doc.has_mixed_newlines is True

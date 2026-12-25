@@ -225,6 +225,7 @@ def line_endings_for(path: str, encoding: str) -> list[str] | None:
 
 # --- Phase 5: single-pass document metadata ---
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
