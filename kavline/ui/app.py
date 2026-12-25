@@ -9,6 +9,8 @@ class KavlineApp:
         self.root = root
         self.on_error = on_error
         self.active_worker: Optional[TaskWorker] = None
+        self.left_path: Optional[str] = None
+        self.right_path: Optional[str] = None
 
     def _dispatch_ui(self, fn: Callable[[], None]) -> None:
         if self.root is not None and hasattr(self.root, "after"):
@@ -52,3 +54,22 @@ class KavlineApp:
         self.active_worker = worker
         worker.start()
         return worker
+    def load_and_compare(
+        self,
+        callback: Optional[Callable[[Any], None]] = None,
+        on_error: Optional[Callable[[Exception], None]] = None,
+    ) -> Optional[TaskWorker]:
+        if not self.left_path or not self.right_path:
+            return None
+
+        left = self.left_path
+        right = self.right_path
+
+        def _compare(_token: Any) -> dict[str, str]:
+            return {"left": left, "right": right}
+
+        return self.run_task(
+            _compare,
+            callback or (lambda _res: None),
+            on_error=on_error,
+        )
