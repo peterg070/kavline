@@ -677,3 +677,24 @@ def test_diff_opcodes_identical_and_edge_fast_path():
         ("equal", 0, 2, 0, 2),
         ("insert", 2, 2, 2, 3),
     ]
+
+
+def test_inspect_documents_in_background_and_cancel(tmp_path):
+    from kavline.core.worker import inspect_documents_in_background
+
+    f1 = tmp_path / "a.txt"
+    f2 = tmp_path / "b.txt"
+    f1.write_text("hello\n", encoding="utf-8")
+    f2.write_text("world\r\n", encoding="utf-8")
+
+    received = []
+    worker = inspect_documents_in_background([str(f1), str(f2)], received.extend)
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert len(received) == 2
+
+    cancelled_results = []
+    worker_cancel = inspect_documents_in_background([str(f1), str(f2)], cancelled_results.extend)
+    worker_cancel.abort()
+    worker_cancel.join(timeout=5)
+    assert worker_cancel.cancel_token.is_set()

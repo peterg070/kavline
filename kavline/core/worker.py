@@ -47,3 +47,22 @@ class TaskWorker:
 
     def is_alive(self) -> bool:
         return self.thread.is_alive()
+
+def inspect_documents_in_background(
+    paths: list[str],
+    callback,
+    on_error=None,
+) -> TaskWorker:
+    from kavline.core.encoding import load_document_metadata
+
+    def _task(cancel_token):
+        results = []
+        for path in paths:
+            if cancel_token.is_set():
+                break
+            results.append(load_document_metadata(path))
+        return results
+
+    worker = TaskWorker(task=_task, callback=callback, on_error=on_error)
+    worker.start()
+    return worker
