@@ -960,3 +960,17 @@ def test_encoding_newline_and_encode_helpers(tmp_path):
 
     encoded = encode_text("hello\n", "utf-8")
     assert encoded == b"hello\n"
+
+
+def test_fs_backup_file_and_cleanup_undo_dir(tmp_path):
+    from pathlib import Path
+    from kavline.core.fs import backup_file, cleanup_undo_dir
+
+    src = tmp_path / "doc.txt"
+    src.write_text("backup-me\n", encoding="utf-8")
+
+    bak = backup_file(str(src))
+    assert bak
+    assert Path(bak).exists()
+
+    cleanup_undo_dir()
