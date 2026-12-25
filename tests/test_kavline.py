@@ -666,3 +666,14 @@ def test_load_document_metadata_single_pass(tmp_path):
     assert doc.size > 0
     assert doc.is_binary is False
     assert doc.has_mixed_newlines is True
+
+
+def test_diff_opcodes_identical_and_edge_fast_path():
+    from kavline.core.diff import diff_opcodes
+
+    lines = ["a", "b", "c"]
+    assert diff_opcodes(lines, list(lines)) == [("equal", 0, 3, 0, 3)]
+    assert diff_opcodes(["a", "b"], ["a", "b", "c"]) == [
+        ("equal", 0, 2, 0, 2),
+        ("insert", 2, 2, 2, 3),
+    ]

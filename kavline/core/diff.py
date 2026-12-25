@@ -36,9 +36,12 @@ def diff_opcodes(a: Sequence[str], b: Sequence[str]) -> list[Opcode]:
     ops: list[Opcode] = []
     if p:
         ops.append(("equal", 0, p, 0, p))
-    sm = difflib.SequenceMatcher(None, a[p : len(a) - s], b[p : len(b) - s], autojunk=False)
-    for tag, i1, i2, j1, j2 in sm.get_opcodes():
-        ops.append((tag, i1 + p, i2 + p, j1 + p, j2 + p))
+    mid_a = a[p : len(a) - s]
+    mid_b = b[p : len(b) - s]
+    if mid_a or mid_b:
+        sm = difflib.SequenceMatcher(None, mid_a, mid_b, autojunk=False)
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            ops.append((tag, i1 + p, i2 + p, j1 + p, j2 + p))
     if s:
         ops.append(("equal", len(a) - s, len(a), len(b) - s, len(b)))
     return ops
