@@ -916,3 +916,22 @@ def test_fs_backup_for_undo_round_trip(tmp_path):
     backup_path = backup_for_undo(str(src))
     assert backup_path
     assert Path(backup_path).exists()
+
+
+def test_encoding_and_fs_path_helpers(tmp_path):
+    from kavline.core.encoding import detect_encoding, detect_newline, looks_binary
+    from kavline.core.fs import folders_overlap, same_file_path
+
+    txt = tmp_path / "sample.txt"
+    txt.write_bytes(b"line1\r\nline2\r\n")
+    assert detect_encoding(str(txt)) == "utf-8"
+    assert detect_newline(str(txt)) == "\r\n"
+    assert looks_binary(str(txt)) is False
+
+    bin_file = tmp_path / "blob.bin"
+    bin_file.write_bytes(b"\x00\x01\x02")
+    assert looks_binary(str(bin_file)) is True
+
+    assert same_file_path(str(txt), str(tmp_path / "." / "sample.txt")) is True
+    assert folders_overlap(str(tmp_path), str(tmp_path / "sub")) is True
+    assert folders_overlap(str(tmp_path / "a"), str(tmp_path / "b")) is False
