@@ -11,7 +11,7 @@ def main() -> None:
     init_app_environment()
     _dnd = False
     try:
-        from tkinterdnd2 import TkinterDnD
+        from tkinterdnd2 import DND_FILES, TkinterDnD
         root = TkinterDnD.Tk()
         _dnd = True
     except Exception:
