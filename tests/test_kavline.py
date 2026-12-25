@@ -560,3 +560,95 @@ def test_task_worker_lifecycle():
     assert not done_worker.thread.is_alive()
     assert completed_results == ["done"]
     assert done_worker.error is None
+
+def test_app_async_task_cancellation_and_error(app, monkeypatch):
+    import time
+    from kavline.ui.app import KavlineApp
+
+    class DummyRoot:
+        def after(self, _delay, fn):
+            fn()
+
+    ui_app = KavlineApp(DummyRoot())
+
+    # Test Cancellation
+    calls = []
+
+    def slow_task(token):
+        token.wait(timeout=0.5)
+        return "slow"
+
+    w_slow = ui_app.run_task(slow_task, lambda r: calls.append(r))
+    w_fast = ui_app.run_task(lambda t: "fast", lambda r: calls.append(r))
+    w_slow.abort()
+    w_slow.join(timeout=2.0)
+    w_fast.join(timeout=2.0)
+
+    assert "fast" in calls
+    assert "slow" not in calls
+
+    # Test Error Propagation
+    error_raised = []
+
+    def error_task(token):
+        raise ValueError("Boom")
+
+    w_err = ui_app.run_task(
+        error_task,
+        lambda r: None,
+        lambda e: error_raised.append(str(e)),
+    )
+    w_err.join(timeout=2.0)
+    time.sleep(0.05)
+
+    assert error_raised == ["Boom"]
+
+def test_kavline_app_worker_start_cancel_and_error():
+    class DummyRoot:
+        def __init__(self):
+            self.scheduled = []
+
+        def after(self, _delay, fn):
+            self.scheduled.append(fn)
+            fn()
+
+    root = DummyRoot()
+    results = []
+    errors = []
+
+    from kavline.ui.app import KavlineApp
+
+    app = KavlineApp(root, on_error=errors.append)
+
+    # 1. Start & complete
+    w1 = app.run_task(lambda _token: "ok", results.append)
+    w1.join(timeout=2.0)
+    assert not w1.is_alive()
+    assert results == ["ok"]
+    assert errors == []
+    assert app.active_worker is None
+
+    # 2. Cancel previous worker when starting a new one
+    def slow_task(token):
+        token.wait(timeout=5.0)
+        return "late"
+
+    w_slow = app.run_task(slow_task, results.append)
+    w_fast = app.run_task(lambda _token: "fast", results.append)
+    w_slow.abort()
+    w_slow.join(timeout=2.0)
+    w_fast.join(timeout=2.0)
+    assert not w_slow.is_alive()
+    assert not w_fast.is_alive()
+    assert "fast" in results
+    assert "late" not in results
+
+    # 3. Error propagation
+    def failing_task(_token):
+        raise RuntimeError("boom")
+
+    w_err = app.run_task(failing_task, results.append)
+    w_err.join(timeout=2.0)
+    assert not w_err.is_alive()
+    assert len(errors) == 1
+    assert isinstance(errors[0], RuntimeError)
