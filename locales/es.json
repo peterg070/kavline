@@ -340,5 +340,11 @@
   "same": "Igual",
   "same_file": "Mismo archivo",
   "sync_nothing": "Nada que copiar",
-  "menu_more_tools": "Más herramientas"
+  "menu_more_tools": "Más herramientas",
+  "menu_images": "Imágenes",
+  "menu_hex": "Hex",
+  "menu_media": "Multimedia",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Alternar tarjetas secundarias",
+  "menu_ignore_ws_eol": "Ignorar espacios/fin de línea"
 }

@@ -340,5 +340,11 @@
   "same": "Same",
   "same_file": "Same file",
   "sync_nothing": "Nothing to copy",
-  "menu_more_tools": "More Tools"
+  "menu_more_tools": "More Tools",
+  "menu_images": "Images",
+  "menu_hex": "Hex",
+  "menu_media": "Media",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Toggle Secondary Cards",
+  "menu_ignore_ws_eol": "Toggle Ignore Whitespace/EOL"
 }

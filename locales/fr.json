@@ -340,5 +340,11 @@
   "same": "Identique",
   "same_file": "Fichier identique",
   "sync_nothing": "Rien à copier",
-  "menu_more_tools": "Plus d'outils"
+  "menu_more_tools": "Plus d'outils",
+  "menu_images": "Images",
+  "menu_hex": "Hex",
+  "menu_media": "Médias",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Basculer les cartes secondaires",
+  "menu_ignore_ws_eol": "Ignorer espaces/fins de ligne"
 }

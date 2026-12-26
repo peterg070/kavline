@@ -340,5 +340,11 @@
   "same": "Uguale",
   "same_file": "Stesso file",
   "sync_nothing": "Nulla da copiare",
-  "menu_more_tools": "Altri strumenti"
+  "menu_more_tools": "Altri strumenti",
+  "menu_images": "Immagini",
+  "menu_hex": "Hex",
+  "menu_media": "Media",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Attiva/disattiva schede secondarie",
+  "menu_ignore_ws_eol": "Ignora spazi/fine riga"
 }

@@ -167,10 +167,20 @@ def format_status_pill(left_enc=None, right_enc=None, eol=None, compare_mode="fa
     eol_part = eol or "LF"
     mode_label = "SHA-256" if str(compare_mode).lower() in ("sha256", "hash", "sha-256") else ("Fast" if lang != "he" else "מהיר")
     c_val = int(conflicts or 0)
-    if lang == "he":
-        c_part = f"קונפליקטים: {c_val}"
-    else:
-        c_part = f"Conflicts: {c_val}"
+    _conflict_labels = {
+        "ar": "تعارضات",
+        "de": "Konflikte",
+        "en": "Conflicts",
+        "es": "Conflictos",
+        "fr": "Conflits",
+        "he": "קונפליקטים",
+        "it": "Conflitti",
+        "pt": "Conflitos",
+        "ru": "Конфликты",
+    }
+    _code = (lang or "en").split("-")[0].lower()
+    c_label = _conflict_labels.get(_code, "Conflicts")
+    c_part = f"{c_label}: {c_val}"
     return f"{enc_part}  |  {eol_part}  |  {mode_label}  |  {c_part}"
 
 def _atomic_write(path, data, encoding="utf-8"):

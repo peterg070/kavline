@@ -340,5 +340,11 @@
   "same": "זהה",
   "broken_symlink_left": "קישור סימבולי שבור (שמאל)",
   "broken_symlink_right": "קישור סימבולי שבור (ימין)",
-  "menu_more_tools": "כלים נוספים"
+  "menu_more_tools": "כלים נוספים",
+  "menu_images": "תמונות",
+  "menu_hex": "Hex",
+  "menu_media": "מדיה",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "הצג/הסתר כרטיסים משניים",
+  "menu_ignore_ws_eol": "התעלם מרווחים / סוף שורה"
 }

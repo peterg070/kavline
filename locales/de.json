@@ -340,5 +340,11 @@
   "same": "Identisch",
   "same_file": "Gleiche Datei",
   "sync_nothing": "Nichts zu kopieren",
-  "menu_more_tools": "Weitere Werkzeuge"
+  "menu_more_tools": "Weitere Werkzeuge",
+  "menu_images": "Bilder",
+  "menu_hex": "Hex",
+  "menu_media": "Medien",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Sekundäre Karten umschalten",
+  "menu_ignore_ws_eol": "Leerzeichen/Zeilenenden ignorieren"
 }

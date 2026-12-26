@@ -340,5 +340,11 @@
   "same": "متطابق",
   "same_file": "الملف نفسه",
   "sync_nothing": "لا شيء للنسخ",
-  "menu_more_tools": "أدوات إضافية"
+  "menu_more_tools": "أدوات إضافية",
+  "menu_images": "الصور",
+  "menu_hex": "Hex",
+  "menu_media": "الوسائط",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "تبديل البطاقات الثانوية",
+  "menu_ignore_ws_eol": "تجاهل المسافات / نهاية السطر"
 }

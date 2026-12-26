@@ -340,5 +340,11 @@
   "same": "Без изменений",
   "same_file": "Идентичный файл",
   "sync_nothing": "Нечего копировать",
-  "menu_more_tools": "Другие инструменты"
+  "menu_more_tools": "Другие инструменты",
+  "menu_images": "Изображения",
+  "menu_hex": "Hex",
+  "menu_media": "Медиа",
+  "menu_registry": "Registry",
+  "menu_toggle_secondary": "Переключить доп. карточки",
+  "menu_ignore_ws_eol": "Игнорировать пробелы/EOL"
 }
