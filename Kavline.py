@@ -130,6 +130,11 @@ def merge_resolution_summary(text):
         "resolved": unresolved == 0,
     }
 
+SECONDARY_TOOLS = ("Media", "Hex", "Images", "Registry", "Song Info", "Windows Settings")
+
+def is_secondary_tool(name):
+    return (name or "").strip().lower() in {t.lower() for t in SECONDARY_TOOLS}
+
 def parse_cli_args(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     parsed = {
@@ -2923,9 +2928,12 @@ class KavlineApp:
         if q in ("", ph): q = ""
         group = getattr(self, "home_filter_group", None)
         side = "right" if self._effective_rtl() else "left"
-        for card, title, desc, *_rest in self.cards:
+        _tool_order = ["Text", "Folders", "Tables", "Images", "Merge", "Folder Merge", "Folder Sync", "Text Edit", "Hex", "Media", "Version", "Registry"]
+        for _idx, (card, title, desc, *_rest) in enumerate(self.cards):
             show = (q in _strip_bidi(title).lower() or q in _strip_bidi(desc).lower()) if q else True
             if group is not None and self.card_group.get(id(card)) != group: show = False
+            if getattr(self, "home_hide_secondary", False) and not q and _idx < len(_tool_order):
+                if is_secondary_tool(_tool_order[_idx]): show = False
             try:
                 if show: card.pack(side=side, fill="both", expand=True, padx=4, pady=2)
                 else: card.pack_forget()
@@ -3103,7 +3111,9 @@ class KavlineApp:
             self.status.config(text=self.strings.get("sync_nothing", "Folder Sync: nothing to copy - target is already up to date."))
             return
         self.status.config(text=self.strings.get("sync_status", "Folder Sync: {n} files would be copied to Target.").format(n=len(self._sync_actions)))
-        if self.ask_yes_no(self.strings.get("sync_ask_title", "Folder Sync"), self.strings.get("sync_ask", "Sync {n} files from Source to Target?\nTarget files WILL be overwritten.").format(n=len(self._sync_actions))):
+        _dry = self.sync_dry_run_summary([{"action": a} for a in actions]) if hasattr(self, "sync_dry_run_summary") else {}
+        _dry_line = f"\nDry-run: copy={_dry.get('copy', 0)}, overwrite={_dry.get('overwrite', 0)}, skip={_dry.get('skip', 0)}" if _dry else ""
+        if self.ask_yes_no(self.strings.get("sync_ask_title", "Folder Sync"), self.strings.get("sync_ask", "Sync {n} files from Source to Target?\nTarget files WILL be overwritten.").format(n=len(self._sync_actions)) + _dry_line):
             import shutil; done=0; errors=[]
             for s,d,k in self._sync_actions:
                 try:
@@ -3273,6 +3283,23 @@ class KavlineApp:
         if not getattr(self, "merged_frame", None):
             mf=tk.Frame(self.panes)
             tk.Label(mf, text=self.strings.get("merged_pane_title", "Merged result (editable - resolve <<<<<<< blocks, then Save Merged)")).pack(anchor="w", padx=6, pady=2)
+            conflict_bar = tk.Frame(mf)
+            conflict_bar.pack(fill="x", padx=6, pady=(0, 2))
+            tk.Button(
+                conflict_bar,
+                text=self.strings.get("next_conflict_btn", "Next Conflict"),
+                command=self.next_conflict,
+            ).pack(side="left", padx=2)
+            tk.Button(
+                conflict_bar,
+                text=self.strings.get("accept_left_btn", "Accept Left"),
+                command=lambda: self.resolve_current_conflict("left"),
+            ).pack(side="left", padx=2)
+            tk.Button(
+                conflict_bar,
+                text=self.strings.get("accept_right_btn", "Accept Right"),
+                command=lambda: self.resolve_current_conflict("right"),
+            ).pack(side="left", padx=2)
             txt=tk.Text(mf, wrap="none", font=("Consolas", 10), undo=True)
             sb=tk.Scrollbar(mf, orient="vertical", command=txt.yview); txt.configure(yscrollcommand=sb.set)
             sb.pack(side="right", fill="y"); txt.pack(side="left", fill="both", expand=True)
@@ -3284,6 +3311,100 @@ class KavlineApp:
     def _hide_merged_pane(self):
         try: self.panes.forget(self.merged_frame)
         except Exception: pass
+    def _find_conflict_block(self, lines, start_idx=0):
+        n = len(lines)
+        for i in range(max(0, start_idx), n):
+            if lines[i].startswith("<<<<<<<"):
+                mid = None
+                end = None
+                for j in range(i + 1, n):
+                    if lines[j].startswith("=======") and mid is None:
+                        mid = j
+                    elif lines[j].startswith(">>>>>>>"):
+                        end = j
+                        break
+                if mid is not None and end is not None:
+                    return (i, mid, end)
+        for i in range(0, min(start_idx, n)):
+            if lines[i].startswith("<<<<<<<"):
+                mid = None
+                end = None
+                for j in range(i + 1, n):
+                    if lines[j].startswith("=======") and mid is None:
+                        mid = j
+                    elif lines[j].startswith(">>>>>>>"):
+                        end = j
+                        break
+                if mid is not None and end is not None:
+                    return (i, mid, end)
+        return None
+
+    def next_conflict(self):
+        if not getattr(self, "merged_text", None):
+            return
+        content = self.merged_text.get("1.0", "end-1c")
+        lines = content.split("\n")
+        try:
+            cur_line = int(self.merged_text.index("insert").split(".")[0])
+        except Exception:
+            cur_line = 1
+        blk = self._find_conflict_block(lines, start_idx=cur_line)
+        if not blk:
+            self.status.config(text=self.strings.get("no_conflicts_left", "No unresolved conflict blocks remaining."))
+            return
+        start, _, _ = blk
+        target = f"{start + 1}.0"
+        self.merged_text.mark_set("insert", target)
+        self.merged_text.see(target)
+        self.merged_text.focus_set()
+
+    def resolve_current_conflict(self, side="left"):
+        if not getattr(self, "merged_text", None):
+            return
+        content = self.merged_text.get("1.0", "end-1c")
+        lines = content.split("\n")
+        try:
+            cur_line = max(0, int(self.merged_text.index("insert").split(".")[0]) - 1)
+        except Exception:
+            cur_line = 0
+        blk = self._find_conflict_block(lines, start_idx=0)
+        # Prefer the block containing or closest after the cursor
+        all_blocks = []
+        idx = 0
+        while idx < len(lines):
+            b = self._find_conflict_block(lines, start_idx=idx)
+            if not b:
+                break
+            all_blocks.append(b)
+            idx = b[2] + 1
+        if not all_blocks:
+            self.status.config(text=self.strings.get("no_conflicts_left", "No unresolved conflict blocks remaining."))
+            return
+        chosen = None
+        for b in all_blocks:
+            if b[0] <= cur_line <= b[2]:
+                chosen = b
+                break
+        if chosen is None:
+            chosen = next((b for b in all_blocks if b[0] > cur_line), all_blocks[0])
+        start, mid, end = chosen
+        replacement = lines[start + 1:mid] if side == "left" else lines[mid + 1:end]
+        new_lines = lines[:start] + replacement + lines[end + 1:]
+        new_text = "\n".join(new_lines)
+        self.merged_text.delete("1.0", "end")
+        self.merged_text.insert("1.0", new_text)
+        self.merged_lines = new_lines
+        self.merged_dirty = True
+        remaining = merge_resolution_summary(new_text).get("unresolved", 0)
+        self.merge_conflicts = remaining
+        self.update_status_pill(conflicts=remaining)
+        target = f"{min(start + 1, max(1, len(new_lines)))}.0"
+        self.merged_text.mark_set("insert", target)
+        self.merged_text.see(target)
+        self.status.config(
+            text=self.strings.get("conflict_resolved_status", "Conflict resolved ({side}) - {c} conflict(s) remaining.").format(side=side, c=remaining)
+        )
+
     def auto_merge(self):
         # Re-running the merge overwrites the merged pane - offer to save
         # an edited merge result first.
@@ -3310,6 +3431,15 @@ class KavlineApp:
         if not lines: lines=self.merged_lines
         if not lines: self.status.config(text=self.strings.get("merge_nothing", "Nothing merged yet - click Auto Merge first")); return
         # The merge inherits U+FFFD replacements from the loaded files - block.
+        _merge_summary = merge_resolution_summary("\n".join(lines))
+        if _merge_summary.get("unresolved", 0) > 0:
+            _warn = self.strings.get(
+                "merge_unresolved_ask",
+                "There are {c} unresolved conflict block(s) (<<<<<<<). Save merged output anyway?"
+            ).format(c=_merge_summary["unresolved"])
+            if not self.ask_yes_no(self.strings.get("merge_unresolved_title", "Unresolved Conflicts"), _warn):
+                self.status.config(text=self.strings.get("merge_save_cancelled", "Save cancelled - unresolved conflicts remain."))
+                return
         if any('\ufffd' in ln for ln in lines):
             self.status.config(text=self.strings.get("save_blocked_replacement", "This text contains replacement characters (\ufffd) - the file was loaded with the wrong encoding. Saving would write the damaged characters to disk. Reload with the correct encoding, or delete the \ufffd characters first.")); return
         p=filedialog.asksaveasfilename(defaultextension=".txt", filetypes=[("Text","*.txt"),("All","*.*")])
@@ -3982,6 +4112,29 @@ class KavlineApp:
         self.render_diff()
         # Fresh from disk - the panes match the files again.
         self.left_dirty=False; self.right_dirty=False
+    def toggle_ignore_whitespace_eol(self, value=None):
+        if value is None:
+            self.ignore_whitespace_eol = not getattr(self, "ignore_whitespace_eol", False)
+        else:
+            self.ignore_whitespace_eol = bool(value)
+        state_lbl = self.strings.get("ignore_ws_on", "ON") if self.ignore_whitespace_eol else self.strings.get("ignore_ws_off", "OFF")
+        try:
+            self.status.config(
+                text=self.strings.get("ignore_ws_status", "Ignore whitespace/EOL: {state}").format(state=state_lbl)
+            )
+        except Exception:
+            pass
+        if getattr(self, "left_lines", None) is not None and getattr(self, "right_lines", None) is not None:
+            try:
+                self.render_diff()
+            except Exception:
+                pass
+
+    def _normalize_lines_for_diff(self, lines):
+        if not getattr(self, "ignore_whitespace_eol", False) or not lines:
+            return lines
+        return [" ".join(ln.replace("\r", "").split()) for ln in lines]
+
     def render_diff(self):
         for txt in [self.left_text,self.right_text]:
             try: txt.config(state="normal")
@@ -4586,12 +4739,53 @@ class KavlineApp:
             file_menu.add_separator()
             file_menu.add_command(label=s.get("menu_exit", "Exit"), command=self._on_close)
             menubar.add_cascade(label=s.get("menu_file", "File"), menu=file_menu)
+            more_tools_menu = tk.Menu(menubar, tearoff=0)
+            for _label, _tool in (
+                (s.get("menu_images", "Images"), "Images"),
+                (s.get("menu_hex", "Hex"), "Hex"),
+                (s.get("menu_media", "Media"), "Media"),
+                (s.get("menu_registry", "Registry"), "Registry"),
+            ):
+                more_tools_menu.add_command(label=_label, command=lambda t=_tool: self.open_tool(t))
+            more_tools_menu.add_separator()
+            def _toggle_secondary_cards():
+                self.home_hide_secondary = not getattr(self, "home_hide_secondary", True)
+                self.filter_cards()
+            more_tools_menu.add_command(
+                label=s.get("menu_toggle_secondary", "Toggle Secondary Cards"),
+                command=_toggle_secondary_cards,
+            )
+            more_tools_menu.add_separator()
+            more_tools_menu.add_command(
+                label=s.get("menu_ignore_ws_eol", "Toggle Ignore Whitespace/EOL"),
+                command=self.toggle_ignore_whitespace_eol,
+            )
+            menubar.add_cascade(label=s.get("menu_more_tools", "More Tools"), menu=more_tools_menu)
+
             help_menu = tk.Menu(menubar, tearoff=0)
             help_menu.add_command(label=s.get("menu_how_to", "How to Use"), command=self._show_how_to)
             help_menu.add_command(label=s.get("menu_about", "About..."), command=self._show_about)
             menubar.add_cascade(label=s.get("menu_help", "Help"), menu=help_menu)
             self.root.config(menu=menubar)
             self.menubar = menubar
+            if not getattr(self, "_diff_shortcuts_bound", False):
+                def _on_f7(_e=None):
+                    fn = getattr(self, "next_diff", None) or getattr(self, "goto_next_diff", None)
+                    if callable(fn):
+                        fn()
+                    return "break"
+                def _on_shift_f7(_e=None):
+                    fn = getattr(self, "prev_diff", None) or getattr(self, "goto_prev_diff", None)
+                    if callable(fn):
+                        fn()
+                    return "break"
+                try:
+                    self.root.bind_all("<F7>", _on_f7)
+                    self.root.bind_all("<Shift-F7>", _on_shift_f7)
+                    self._diff_shortcuts_bound = True
+                except Exception:
+                    pass
+
         except Exception:
             pass
 
@@ -4816,8 +5010,23 @@ if __name__=="__main__":
         try:
             root.drop_target_register(DND_FILES); root.dnd_bind('<<Drop>>', _on_drop)
         except Exception: pass
-    if len(sys.argv)>=3:
+    _cli = parse_cli_args(sys.argv[1:])
+    if _cli.left or _cli.right:
         def _open_cli():
-            app.left_path=sys.argv[1]; app.right_path=sys.argv[2]; app.load_and_compare()
+            if _cli.left: app.left_path = _cli.left
+            if _cli.right: app.right_path = _cli.right
+            if getattr(_cli, "base", None): app.base_path = _cli.base
+            if getattr(_cli, "merge", False):
+                app.open_tool("Merge")
+            if app.left_path and app.right_path:
+                app.load_and_compare()
+                if getattr(_cli, "merge", False) and hasattr(app, "auto_merge"):
+                    try: app.auto_merge()
+                    except Exception: pass
+                if getattr(_cli, "out", None) and getattr(app, "merged_lines", None):
+                    try:
+                        _atomic_write(_cli.out, "\n".join(app.merged_lines).encode("utf-8"))
+                    except Exception:
+                        logger.exception("CLI --out write failed: %s", _cli.out)
         root.after(100, _open_cli)
     root.mainloop()
