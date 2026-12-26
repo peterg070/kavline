@@ -339,5 +339,6 @@
   "right_label": "Right",
   "same": "Same",
   "same_file": "Same file",
-  "sync_nothing": "Nothing to copy"
+  "sync_nothing": "Nothing to copy",
+  "menu_more_tools": "More Tools"
 }

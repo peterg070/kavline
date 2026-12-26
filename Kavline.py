@@ -5011,22 +5011,25 @@ if __name__=="__main__":
             root.drop_target_register(DND_FILES); root.dnd_bind('<<Drop>>', _on_drop)
         except Exception: pass
     _cli = parse_cli_args(sys.argv[1:])
-    if _cli.left or _cli.right:
+    _cli_paths = list(_cli.get("paths") or [])
+    _cli_merge = _cli.get("mode") == "merge"
+    _cli_out = _cli.get("output")
+    if _cli_paths or _cli_merge:
         def _open_cli():
-            if _cli.left: app.left_path = _cli.left
-            if _cli.right: app.right_path = _cli.right
-            if getattr(_cli, "base", None): app.base_path = _cli.base
-            if getattr(_cli, "merge", False):
+            if len(_cli_paths) >= 1: app.left_path = _cli_paths[0]
+            if len(_cli_paths) >= 2: app.right_path = _cli_paths[1]
+            if len(_cli_paths) >= 3: app.base_path = _cli_paths[2]
+            if _cli_merge:
                 app.open_tool("Merge")
             if app.left_path and app.right_path:
                 app.load_and_compare()
-                if getattr(_cli, "merge", False) and hasattr(app, "auto_merge"):
+                if _cli_merge and hasattr(app, "auto_merge"):
                     try: app.auto_merge()
                     except Exception: pass
-                if getattr(_cli, "out", None) and getattr(app, "merged_lines", None):
+                if _cli_out and getattr(app, "merged_lines", None):
                     try:
-                        _atomic_write(_cli.out, "\n".join(app.merged_lines).encode("utf-8"))
+                        _atomic_write(_cli_out, "\n".join(app.merged_lines).encode("utf-8"))
                     except Exception:
-                        logger.exception("CLI --out write failed: %s", _cli.out)
+                        logger.exception("CLI --out write failed: %s", _cli_out)
         root.after(100, _open_cli)
     root.mainloop()

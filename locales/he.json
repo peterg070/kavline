@@ -339,5 +339,6 @@
   "diff_content": "תוכן שונה",
   "same": "זהה",
   "broken_symlink_left": "קישור סימבולי שבור (שמאל)",
-  "broken_symlink_right": "קישור סימבולי שבור (ימין)"
+  "broken_symlink_right": "קישור סימבולי שבור (ימין)",
+  "menu_more_tools": "כלים נוספים"
 }
