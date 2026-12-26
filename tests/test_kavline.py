@@ -1107,3 +1107,62 @@ def test_folder_compare_summary(app):
     assert summary["total"] == 4
     assert summary["needs_action"] == 2
     assert summary["broken_symlinks"] == 1
+
+
+def test_format_status_pill():
+    import Kavline
+    txt_en = Kavline.format_status_pill("UTF-8-SIG", "CP1255", "CRLF", "sha256", 2, "en")
+    assert "UTF-8-SIG / CP1255" in txt_en
+    assert "CRLF" in txt_en
+    assert "SHA-256" in txt_en
+    assert "Conflicts: 2" in txt_en
+
+    txt_he = Kavline.format_status_pill("UTF-8", "UTF-8", "LF", "fast", 0, "he")
+    assert "מהיר" in txt_he
+    assert "קונפליקטים: 0" in txt_he
+
+
+def test_filter_folder_compare_rows(app):
+    rows = [
+        ("a.txt", "same", 10, 10),
+        ("b.txt", "diff_content", 12, 14),
+        ("c.lnk", "broken_symlink_left", -1, ""),
+        ("d.txt", "only_right", "", 5),
+        ("e.txt", "diff_size", 4, 8),
+    ]
+    assert len(app.filter_folder_compare_rows("all", rows)) == 5
+    assert len(app.filter_folder_compare_rows("diffs", rows)) == 4
+    assert len(app.filter_folder_compare_rows("orphans", rows)) == 1
+    assert len(app.filter_folder_compare_rows("conflicts", rows)) == 2
+    assert len(app.filter_folder_compare_rows("broken_symlinks", rows)) == 1
+
+
+def test_sync_dry_run_summary(app):
+    rows = [
+        ("a.txt", "same", 10, 10),
+        ("b.txt", "diff_content", 12, 14),
+        ("c.lnk", "broken_symlink_left", -1, ""),
+        ("d.txt", "only_left", 5, ""),
+    ]
+    summary = app.sync_dry_run_summary(rows)
+    assert summary["create"] == 1
+    assert summary["overwrite"] == 1
+    assert summary["skip"] == 2
+    assert len(summary["broken_symlinks"]) == 1
+    assert summary["has_warnings"] is True
+
+
+def test_parse_cli_args():
+    import Kavline
+    parsed = Kavline.parse_cli_args(["--merge", "base.txt", "left.txt", "right.txt", "--out", "merged.txt", "--wait"])
+    assert parsed["mode"] == "merge"
+    assert parsed["paths"] == ["base.txt", "left.txt", "right.txt"]
+    assert parsed["output"] == "merged.txt"
+    assert parsed["wait"] is True
+
+
+def test_merge_resolution_summary():
+    import Kavline
+    pending = "line1\n<<<<<<< LEFT\na\n=======\nb\n>>>>>>> RIGHT\n"
+    assert Kavline.merge_resolution_summary(pending) == {"unresolved_conflicts": 1, "resolved": False}
+    assert Kavline.merge_resolution_summary("line1\nline2\n") == {"unresolved_conflicts": 0, "resolved": True}

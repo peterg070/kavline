@@ -122,6 +122,52 @@ def _same_file_path(a, b):
         return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
     except Exception:
         return False
+def merge_resolution_summary(text):
+    content = text or ""
+    unresolved = sum(1 for line in content.splitlines() if line.startswith("<<<<<<<"))
+    return {
+        "unresolved_conflicts": unresolved,
+        "resolved": unresolved == 0,
+    }
+
+def parse_cli_args(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    parsed = {
+        "mode": "compare",
+        "paths": [],
+        "output": None,
+        "wait": False,
+    }
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in ("--merge", "-m"):
+            parsed["mode"] = "merge"
+        elif tok in ("--wait", "-w"):
+            parsed["wait"] = True
+        elif tok in ("--out", "-o") and i + 1 < len(args):
+            i += 1
+            parsed["output"] = args[i]
+        elif tok.startswith("--out="):
+            parsed["output"] = tok.split("=", 1)[1]
+        elif not tok.startswith("-"):
+            parsed["paths"].append(tok)
+        i += 1
+    return parsed
+
+def format_status_pill(left_enc=None, right_enc=None, eol=None, compare_mode="fast", conflicts=0, lang="en"):
+    enc_part = left_enc or right_enc or "UTF-8"
+    if right_enc and left_enc and right_enc != left_enc:
+        enc_part = f"{left_enc} / {right_enc}"
+    eol_part = eol or "LF"
+    mode_label = "SHA-256" if str(compare_mode).lower() in ("sha256", "hash", "sha-256") else ("Fast" if lang != "he" else "מהיר")
+    c_val = int(conflicts or 0)
+    if lang == "he":
+        c_part = f"קונפליקטים: {c_val}"
+    else:
+        c_part = f"Conflicts: {c_val}"
+    return f"{enc_part}  |  {eol_part}  |  {mode_label}  |  {c_part}"
+
 def _atomic_write(path, data, encoding="utf-8"):
     """Write data to path atomically: temp file in the same folder, then
     os.replace. The old open(path, 'wb') truncated the file first, so a
@@ -2834,7 +2880,10 @@ class KavlineApp:
         self.search_var=tk.StringVar(); self.search_entry=tk.Entry(ctrl, textvariable=self.search_var, width=16); self.search_entry.pack(side="left", padx=2)
         self.btn_find=tk.Button(ctrl, text=self.strings.get("find", "Find"), command=self.find_in_panes); self.btn_find.pack(side="left", padx=2)
         # No theme / language controls here - both live only in the Home sidebar.
-        self.status=tk.Label(cf, text=self.strings.get("ready", "Ready - Open two files or two folders"), anchor="w", font=("Segoe UI", 9)); self.status.pack(fill="x", padx=12, pady=2)
+        status_row = tk.Frame(cf)
+        status_row.pack(fill="x", padx=12, pady=2)
+        self.status=tk.Label(status_row, text=self.strings.get("ready", "Ready - Open two files or two folders"), anchor="w", font=("Segoe UI", 9)); self.status.pack(side="left", fill="x", expand=True)
+        self.status_pill=tk.Label(status_row, text=format_status_pill(lang=getattr(self, "lang", "en")), anchor="e", font=("Consolas", 8, "bold"), padx=8, pady=1); self.status_pill.pack(side="right")
         self.merge_frame=tk.Frame(cf)
         self.merge_label=tk.Label(self.merge_frame, text=self.strings.get("merge_frame_label", "3-way Merge: Base / Left / Right"), font=("Segoe UI", 10, "bold")); self.merge_label.pack(side="left", padx=4)
         self.btn_open_base=tk.Button(self.merge_frame, text=self.strings.get("merge_open_base", "Open Base..."), command=self.open_base); self.btn_open_base.pack(side="left", padx=2)
@@ -3249,7 +3298,7 @@ class KavlineApp:
         self.merged_lines=out
         self._show_merged_pane()
         self.merged_text.delete("1.0", "end"); self.merged_text.insert("1.0", "\n".join(out)); self.merged_text.edit_modified(False); self.merged_dirty=False
-        self.status.config(text=self.strings.get("merged_status", "Merged: {n} lines, {c} conflict(s) - resolve <<<<<<< blocks in the Merged pane, then Save Merged").format(n=len(out), c=conflicts))
+        self.status.config(text=self.strings.get("merged_status", "Merged: {n} lines, {c} conflict(s) - resolve <<<<<<< blocks in the Merged pane, then Save Merged").format(n=len(out), c=conflicts)); self.merge_conflicts = conflicts; self.update_status_pill(conflicts=conflicts)
     def save_merged(self):
         lines=None
         if getattr(self, "merged_text", None) is not None and getattr(self, "merged_lines", []):
@@ -4349,6 +4398,67 @@ class KavlineApp:
                 writer.writerow(list(row))
         return p
 
+
+    def update_status_pill(self, left_enc=None, right_enc=None, eol=None, compare_mode=None, conflicts=None):
+        mode = compare_mode if compare_mode is not None else getattr(self, "compare_mode", "fast")
+        pill_text = format_status_pill(
+            left_enc=left_enc if left_enc is not None else getattr(self, "left_encoding", None),
+            right_enc=right_enc if right_enc is not None else getattr(self, "right_encoding", None),
+            eol=eol if eol is not None else getattr(self, "line_ending", None),
+            compare_mode=mode,
+            conflicts=conflicts if conflicts is not None else getattr(self, "merge_conflicts", 0),
+            lang=getattr(self, "lang", "en"),
+        )
+        lbl = getattr(self, "status_pill", None)
+        if lbl is not None:
+            try:
+                lbl.config(text=pill_text)
+            except Exception:
+                pass
+        return pill_text
+
+    def sync_dry_run_summary(self, rows=None):
+        data = rows if rows is not None else getattr(self, "_folder_cmp_rows", None) or []
+        create_count = 0
+        overwrite_count = 0
+        skip_count = 0
+        broken_symlinks = []
+        for row in data:
+            rel = row[0] if len(row) > 0 else ""
+            status = row[1] if len(row) > 1 else ""
+            if status in ("only_left", "only_right"):
+                create_count += 1
+            elif status in ("diff_content", "diff_size"):
+                overwrite_count += 1
+            elif status in ("broken_symlink_left", "broken_symlink_right"):
+                broken_symlinks.append((rel, status))
+                skip_count += 1
+            else:
+                skip_count += 1
+        return {
+            "create": create_count,
+            "overwrite": overwrite_count,
+            "skip": skip_count,
+            "broken_symlinks": broken_symlinks,
+            "has_warnings": bool(broken_symlinks or overwrite_count),
+        }
+
+    def filter_folder_compare_rows(self, filter_key="all", rows=None):
+        data = rows if rows is not None else getattr(self, "_folder_cmp_rows", None) or []
+        key = (filter_key or "all").lower()
+        if key == "all":
+            return list(data)
+        if key == "diffs":
+            return [r for r in data if (len(r) > 1 and r[1] != "same")]
+        if key == "newer_size":
+            return [r for r in data if (len(r) > 1 and r[1] == "diff_size")]
+        if key == "orphans":
+            return [r for r in data if (len(r) > 1 and r[1] in ("only_left", "only_right"))]
+        if key == "conflicts":
+            return [r for r in data if (len(r) > 1 and r[1] in ("diff_content", "diff_size"))]
+        if key == "broken_symlinks":
+            return [r for r in data if (len(r) > 1 and r[1] in ("broken_symlink_left", "broken_symlink_right"))]
+        return [r for r in data if (len(r) > 1 and r[1] == key)]
 
     def folder_compare_summary(self, rows=None):
         data = rows if rows is not None else getattr(self, "_folder_cmp_rows", None) or []
