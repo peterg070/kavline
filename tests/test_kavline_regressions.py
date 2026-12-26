@@ -109,5 +109,49 @@ class KavlineRegressionTests(unittest.TestCase):
         self.assertNotRegex(src, r"self\.(left_lines|right_lines)\.(append|extend)\(_line\)")
 
 
+
+    def test_update_gutters_skips_none_and_syncs_yview(self):
+        class DummyGutter:
+            def __init__(self):
+                self.content = ""
+                self.state = "disabled"
+                self.moved = None
+
+            def config(self, **kwargs):
+                if "state" in kwargs:
+                    self.state = kwargs["state"]
+
+            def delete(self, *_):
+                self.content = ""
+
+            def insert(self, _, text):
+                self.content = text
+
+            def yview_moveto(self, pos):
+                self.moved = pos
+
+        class DummyText:
+            def __init__(self, top):
+                self.top = top
+
+            def yview(self):
+                return (self.top, 1.0)
+
+        app = Kavline.KavlineApp.__new__(Kavline.KavlineApp)
+        app.left_gutter = DummyGutter()
+        app.right_gutter = DummyGutter()
+        app.left_text = DummyText(0.35)
+        app.right_text = DummyText(0.6)
+        app._left_display_map = [0, None, 4]
+        app._right_display_map = [2, None]
+
+        app._update_gutters()
+
+        self.assertEqual(app.left_gutter.content, "1\n\n5")
+        self.assertEqual(app.right_gutter.content, "3\n")
+        self.assertEqual(app.left_gutter.state, "disabled")
+        self.assertEqual(app.right_gutter.state, "disabled")
+        self.assertEqual(app.left_gutter.moved, 0.35)
+        self.assertEqual(app.right_gutter.moved, 0.6)
 if __name__ == "__main__":
     unittest.main()
