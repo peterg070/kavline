@@ -178,7 +178,19 @@ def format_status_pill(left_enc=None, right_enc=None, eol=None, compare_mode="fa
         "pt": "Conflitos",
         "ru": "Конфликты",
     }
-    _code = (lang or "en").split("-")[0].lower()
+    _raw_lang = str(lang or "en").strip().lower().replace("_", "-")
+    _lang_aliases = {
+        "hebrew": "he", "עברית": "he", "iw": "he",
+        "arabic": "ar", "العربية": "ar",
+        "russian": "ru", "русский": "ru",
+        "english": "en",
+        "spanish": "es", "español": "es",
+        "french": "fr", "français": "fr",
+        "german": "de", "deutsch": "de",
+        "italian": "it", "italiano": "it",
+        "portuguese": "pt", "português": "pt",
+    }
+    _code = _lang_aliases.get(_raw_lang, _raw_lang.split("-")[0])
     c_label = _conflict_labels.get(_code, "Conflicts")
     c_part = f"{c_label}: {c_val}"
     return f"{enc_part}  |  {eol_part}  |  {mode_label}  |  {c_part}"
@@ -3713,6 +3725,8 @@ class KavlineApp:
                     self.cards[i] = (item[0], titles[i], descs[i], item[3], item[4], item[5], item[6])
         except Exception: pass
         try: self.refresh_home()
+        except Exception: pass
+        try: self.update_status_pill()
         except Exception: pass
         try: self._build_menu()
         except Exception: pass
