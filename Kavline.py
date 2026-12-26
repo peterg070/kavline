@@ -12,17 +12,36 @@ try:
 except Exception:
     PILImage = None; PILImageTk = None
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
+def _dir_is_writable(d):
+    try:
+        os.makedirs(d, exist_ok=True)
+        fd, probe = tempfile.mkstemp(prefix=".kavline-probe-", dir=d)
+        os.close(fd)
+        os.unlink(probe)
+        return True
+    except Exception:
+        return False
+
 def _app_data_dir():
-    """Writable per-user dir for settings/log. The script dir may be read-only
-    (e.g. Program Files) - a failed log file used to abort startup entirely."""
+    """Writable dir for settings/log: explicit portable mode first (if enabled
+    and writable), then per-user LOCALAPPDATA/~/.config, fallback to TEMP."""
+    portable_flag = ("--portable" in sys.argv) or os.path.exists(os.path.join(SCRIPT_DIR, "kavline.portable"))
+    if portable_flag:
+        portable_dir = os.path.join(SCRIPT_DIR, "data")
+        if _dir_is_writable(portable_dir):
+            return portable_dir
     for cand in [os.environ.get("LOCALAPPDATA"), os.path.expanduser("~/.config")]:
         if cand:
-            try:
-                d=os.path.join(cand, "Kavline"); os.makedirs(d, exist_ok=True); return d
-            except Exception: continue
+            d = os.path.join(cand, "Kavline")
+            if _dir_is_writable(d):
+                return d
     try:
-        d=os.path.join(tempfile.gettempdir(), "Kavline"); os.makedirs(d, exist_ok=True); return d
-    except Exception: return None
+        d = os.path.join(tempfile.gettempdir(), "Kavline")
+        if _dir_is_writable(d):
+            return d
+    except Exception:
+        pass
+    return None
 _APP_DATA = _app_data_dir()
 SETTINGS_PATH = os.path.join(_APP_DATA, "kavline_settings.json") if _APP_DATA else None
 LOG_PATH = os.path.join(_APP_DATA, "kavline.log") if _APP_DATA else None
@@ -60,12 +79,24 @@ def backup_file(path):
         shutil.copy2(path, bak); _BACKED_UP.add(path); logger.info("backup created: %s", bak); return bak
     except Exception:
         logger.exception("backup failed for %s", path); return ""
+def _replace_with_retry(tmp, dst, retries=3, delay=0.05):
+    last_exc = None
+    for attempt in range(retries):
+        try:
+            os.replace(tmp, dst)
+            return
+        except PermissionError as exc:
+            last_exc = exc
+            if attempt < retries - 1:
+                time.sleep(delay * (attempt + 1))
+    raise last_exc
 def _atomic_copy_file(src, dst, chunk=1024*1024):
     """Copy src to dst atomically via a temp file in dst's folder + os.replace.
     Prevents truncated destination files if copying fails mid-way."""
     folder = os.path.dirname(os.path.abspath(dst)) or "."
-    fd, tmp = tempfile.mkstemp(prefix=".kavline-copy-", dir=folder)
+    tmp = None
     try:
+        fd, tmp = tempfile.mkstemp(prefix=".kavline-copy-", dir=folder)
         with open(src, "rb") as rf, os.fdopen(fd, "wb") as wf:
             while True:
                 buf = rf.read(chunk)
@@ -76,13 +107,15 @@ def _atomic_copy_file(src, dst, chunk=1024*1024):
         except Exception: pass
         try: shutil.copystat(src, tmp)
         except Exception: pass
-        os.replace(tmp, dst)
+        _replace_with_retry(tmp, dst)
+        tmp = None
     except Exception:
-        try:
-            try: os.chmod(tmp, 0o600)
+        if tmp and os.path.exists(tmp):
+            try:
+                try: os.chmod(tmp, 0o600)
+                except Exception: pass
+                os.unlink(tmp)
             except Exception: pass
-            os.unlink(tmp)
-        except Exception: pass
         raise
 def _same_file_path(a, b):
     try:
@@ -96,21 +129,24 @@ def _atomic_write(path, data, encoding="utf-8"):
     Here a failure leaves the OLD file intact; the temp file is cleaned up."""
     if isinstance(data, str): data = data.encode(encoding)
     folder = os.path.dirname(os.path.abspath(path)) or "."
-    fd, tmp = tempfile.mkstemp(prefix=".kavline-", dir=folder)
+    tmp = None
     try:
+        fd, tmp = tempfile.mkstemp(prefix=".kavline-", dir=folder)
         with os.fdopen(fd, "wb") as f:
             f.write(data); f.flush(); os.fsync(f.fileno())
         # Keep the target's permissions on the new file (mkstemp makes 0600).
         try:
             if os.path.exists(path): shutil.copymode(path, tmp)
         except Exception: pass
-        os.replace(tmp, path)
+        _replace_with_retry(tmp, path)
+        tmp = None
     except Exception:
-        try:
-            try: os.chmod(tmp, 0o600)
+        if tmp and os.path.exists(tmp):
+            try:
+                try: os.chmod(tmp, 0o600)
+                except Exception: pass
+                os.unlink(tmp)
             except Exception: pass
-            os.unlink(tmp)
-        except Exception: pass
         raise
 def detect_newline(path):
     """Detect the file's dominant line ending: CRLF, CR or LF.
@@ -1811,6 +1847,8 @@ def detect_encoding(path):
         with open(path, 'rb') as f: data = f.read()
     except Exception: return 'utf-8'
     if data.startswith(b'\xef\xbb\xbf'): return 'utf-8-sig'
+    if data.startswith(b'\xff\xfe\x00\x00'): return 'utf-32-le'
+    if data.startswith(b'\x00\x00\xfe\xff'): return 'utf-32-be'
     if data.startswith(b'\xff\xfe') or data.startswith(b'\xfe\xff'): return 'utf-16'
     # The WHOLE file is scanned, not a 32KB sample: a file that starts with
     # English and continues in cp1255 Hebrew was misdetected as utf-8, loaded
@@ -1846,9 +1884,19 @@ def detect_encoding(path):
     # app's primary audience. Any real sentence is decided by the rules above.
     if max_run >= 3 or hb > len(data) * 0.4: return 'cp1255'
     return 'cp1252'
+_MAX_ZIP_XML_BYTES = 25 * 1024 * 1024
+def _safe_zip_read(zf, member_name, max_bytes=_MAX_ZIP_XML_BYTES):
+    info = zf.getinfo(member_name)
+    if info.file_size > max_bytes:
+        raise ValueError(f"ZIP member too large ({info.file_size} bytes): {member_name}")
+    with zf.open(info) as f:
+        data = f.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise ValueError(f"ZIP member exceeded limit: {member_name}")
+    return data
 def extract_docx_lines(path, lang="en"):
     try:
-        with zipfile.ZipFile(path) as z: xml_bytes = z.read('word/document.xml')
+        with zipfile.ZipFile(path) as z: xml_bytes = _safe_zip_read(z, 'word/document.xml')
         root = ET.fromstring(xml_bytes); lines=[]; total=0
         W='{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
         for para in root.iter(W+'p'):
@@ -1874,7 +1922,7 @@ def extract_docx_lines(path, lang="en"):
     except Exception as e: return [_x("x_err_docx", lang).format(e=e)],0,True
 def extract_odt_lines(path, lang="en"):
     try:
-        with zipfile.ZipFile(path) as z: xml_bytes=z.read('content.xml')
+        with zipfile.ZipFile(path) as z: xml_bytes=_safe_zip_read(z, 'content.xml')
         root=ET.fromstring(xml_bytes); lines=[]; total=0
         for para in root.iter():
             if para.tag.split('}')[-1] not in ('p','h'): continue
@@ -1934,12 +1982,12 @@ def extract_xlsx_lines(path, lang="en"):
         with zipfile.ZipFile(path) as z:
             names=z.namelist(); shared=[]
             if 'xl/sharedStrings.xml' in names:
-                sroot=ET.fromstring(z.read('xl/sharedStrings.xml'))
+                sroot=ET.fromstring(_safe_zip_read(z, 'xl/sharedStrings.xml'))
                 for si in sroot: shared.append(''.join(si.itertext()))
             # styles: which number formats are dates (builtin + custom)
             date_fmts={14,15,16,17,18,19,20,21,22,27,28,29,30,36,45,46,47,50,57}; xf_fmts=[]  # 49 is @ = TEXT, not a date
             try:
-                stroot=ET.fromstring(z.read('xl/styles.xml'))
+                stroot=ET.fromstring(_safe_zip_read(z, 'xl/styles.xml'))
                 for nf in stroot.iter():
                     if nf.tag.split('}')[-1]=='numFmt':
                         code=(nf.get('formatCode') or '').lower()
@@ -1954,12 +2002,12 @@ def extract_xlsx_lines(path, lang="en"):
             # workbook.xml: real sheet names in workbook order + 1904 date system
             sheet_names={}; date1904=False
             try:
-                wbroot=ET.fromstring(z.read('xl/workbook.xml'))
+                wbroot=ET.fromstring(_safe_zip_read(z, 'xl/workbook.xml'))
                 for wp in wbroot.iter():
                     if wp.tag.split('}')[-1]=='workbookPr' and wp.get('date1904') in ('1','true'): date1904=True
                 rels={}
                 try:
-                    rroot=ET.fromstring(z.read('xl/_rels/workbook.xml.rels'))
+                    rroot=ET.fromstring(_safe_zip_read(z, 'xl/_rels/workbook.xml.rels'))
                     for rel in rroot.iter():
                         if rel.tag.split('}')[-1]=='Relationship': rels[rel.get('Id')]=rel.get('Target','')
                 except Exception: pass
@@ -1975,7 +2023,7 @@ def extract_xlsx_lines(path, lang="en"):
             lines=[]; total=0
             for sh in sheets:
                 lines.append(_x("x_sheet", lang).format(name=sheet_names.get(sh, sh.split('/')[-1]))); total+=1
-                root=ET.fromstring(z.read(sh))
+                root=ET.fromstring(_safe_zip_read(z, sh))
                 for row in root.iter():
                     if row.tag.split('}')[-1]!='row': continue
                     cells=[]; next_col=0
@@ -2384,16 +2432,28 @@ def load_text_lazy(path, max_preview_lines=MAX_PREVIEW_LINES, lang="en"):
     if total_lines>len(lines): truncated=True
     return lines,total_lines,truncated
 IGNORED_DIRS = {".git", ".svn", ".hg", "__pycache__", "node_modules", ".idea", ".vscode"}
-def scan_folder_fast(path, max_files=MAX_FOLDER_FILES, exts=None):
+IGNORED_FILES = {".DS_Store", "Thumbs.db", "desktop.ini"}
+IGNORED_GLOBS = ("*.tmp", "*.bak", "*.swp", "*.swo", "*~")
+def _is_ignored_file(name):
+    import fnmatch
+    if name in IGNORED_FILES: return True
+    low = name.lower()
+    return any(fnmatch.fnmatchcase(low, pat) for pat in IGNORED_GLOBS)
+def scan_folder_fast(path, max_files=MAX_FOLDER_FILES, exts=None, ignore_globs=None):
     """Fast folder scan: {relative_path: (size, mtime)}. Skips VCS/cache dirs
-    (.git, node_modules, ...) which are never meant to be compared. `exts` is an
-    optional set of lowercase extensions (with leading dot) to keep."""
-    # The 4th value reports unreadable entries (permission errors, vanished
-    # files): the old code swallowed them, so a partial scan looked complete.
-    result={}; count=0; truncated=False; had_error=False; stack=[path]
+    (.git, node_modules, ...) and common temp/OS files. `exts` is an optional
+    set of lowercase extensions (with leading dot) to keep."""
+    import fnmatch
+    result={}; count=0; truncated=False; had_error=False; stack=[path]; seen_dirs=set()
+    extra_globs=tuple(p.lower() for p in (ignore_globs or ()))
     while stack:
         if count>=max_files: truncated=True; break
         current=stack.pop()
+        try:
+            real_cur=os.path.realpath(current)
+            if real_cur in seen_dirs: continue
+            seen_dirs.add(real_cur)
+        except Exception: pass
         try:
             with os.scandir(current) as it:
                 for entry in it:
@@ -2403,8 +2463,10 @@ def scan_folder_fast(path, max_files=MAX_FOLDER_FILES, exts=None):
                             if entry.name in IGNORED_DIRS: continue
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
+                            if _is_ignored_file(entry.name): continue
+                            if extra_globs and any(fnmatch.fnmatchcase(entry.name.lower(), g) for g in extra_globs): continue
                             if exts is not None and os.path.splitext(entry.name)[1].lower() not in exts: continue
-                            st=entry.stat(); rel=os.path.relpath(entry.path, path); result[rel]=(st.st_size, st.st_mtime); count+=1
+                            st=entry.stat(follow_symlinks=False); rel=os.path.relpath(entry.path, path); result[rel]=(st.st_size, st.st_mtime); count+=1
                     except Exception: had_error=True; continue
         except Exception: had_error=True; continue
     return result,count,truncated,had_error
@@ -4177,28 +4239,48 @@ class KavlineApp:
         """Folder compare as a real table (Treeview), not two text lists pushed
         through the line-diff engine - blank filler lines used to misalign rows."""
         left=self._folder_cmp_left; right=self._folder_cmp_right
-        self.status.config(text=self.strings.get("cmp_scanning", "Scanning folders... (metadata only, fast)")); self.root.update()
-        ldict,lcount,ltrunc,lerr=scan_folder_fast(left, exts=exts); rdict,rcount,rtrunc,rerr=scan_folder_fast(right, exts=exts)
-        rows=[]
-        for k in sorted(set(ldict)|set(rdict)):
-            in_l=k in ldict; in_r=k in rdict
-            if in_l and not in_r: rows.append((k, "only_left", ldict[k][0], ""))
-            elif in_r and not in_l: rows.append((k, "only_right", "", rdict[k][0]))
-            else:
-                if ldict[k][0]!=rdict[k][0]: rows.append((k, "diff_size", ldict[k][0], rdict[k][0]))
-                else:
-                    lp=os.path.join(left,k); rp=os.path.join(right,k)
-                    if ldict[k][0]>MAX_HASH_SIZE: rows.append((k, "same_size_no_hash", ldict[k][0], rdict[k][0]))
+        import threading
+        if getattr(self, "_folder_cmp_running", False): return
+        self._folder_cmp_running = True
+        self.status.config(text=self.strings.get("cmp_scanning", "Scanning folders... (metadata only, fast)"))
+        def _worker():
+            try:
+                ldict,lcount,ltrunc,lerr=scan_folder_fast(left, exts=exts)
+                rdict,rcount,rtrunc,rerr=scan_folder_fast(right, exts=exts)
+                rows=[]
+                for k in sorted(set(ldict)|set(rdict)):
+                    in_l=k in ldict; in_r=k in rdict
+                    if in_l and not in_r: rows.append((k, "only_left", ldict[k][0], ""))
+                    elif in_r and not in_l: rows.append((k, "only_right", "", rdict[k][0]))
                     else:
-                        lh=file_hash_lazy(lp); rh=file_hash_lazy(rp)
-                        if lh and rh and lh==rh: rows.append((k, "same", ldict[k][0], rdict[k][0]))
-                        elif not lh or not rh: rows.append((k, "hash_failed", ldict[k][0], rdict[k][0]))
-                        else: rows.append((k, "diff_content", ldict[k][0], rdict[k][0]))
-        self._folder_cmp_rows=rows
-        trunc_msg=self.strings.get("cmp_folders_trunc", " | Truncated to 100K files") if (ltrunc or rtrunc) else ""
-        if lerr or rerr: trunc_msg += self.strings.get("cmp_scan_errors", " | Some entries could not be read")
-        self.status.config(text=self.strings.get("cmp_folders_status", "Folders: {l} files left, {r} files right{trunc} - {n} compared").format(l=lcount, r=rcount, trunc=trunc_msg, n=len(rows)))
-        self._show_folder_compare_window()
+                        if ldict[k][0]!=rdict[k][0]: rows.append((k, "diff_size", ldict[k][0], rdict[k][0]))
+                        else:
+                            lp=os.path.join(left,k); rp=os.path.join(right,k)
+                            if ldict[k][0]>MAX_HASH_SIZE: rows.append((k, "same_size_no_hash", ldict[k][0], rdict[k][0]))
+                            else:
+                                try: lh=file_hash_lazy(lp)
+                                except Exception: lh=None
+                                try: rh=file_hash_lazy(rp)
+                                except Exception: rh=None
+                                if lh and rh and lh==rh: rows.append((k, "same", ldict[k][0], rdict[k][0]))
+                                elif not lh or not rh: rows.append((k, "hash_failed", ldict[k][0], rdict[k][0]))
+                                else: rows.append((k, "diff_content", ldict[k][0], rdict[k][0]))
+                trunc_msg=self.strings.get("cmp_folders_trunc", " | Truncated to 100K files") if (ltrunc or rtrunc) else ""
+                if lerr or rerr: trunc_msg += self.strings.get("cmp_scan_errors", " | Some entries could not be read")
+                status_txt=self.strings.get("cmp_folders_status", "Folders: {l} files left, {r} files right{trunc} - {n} compared").format(l=lcount, r=rcount, trunc=trunc_msg, n=len(rows))
+                def _done():
+                    self._folder_cmp_running = False
+                    self._folder_cmp_rows = rows
+                    self.status.config(text=status_txt)
+                    self._show_folder_compare_window()
+                self.root.after(0, _done)
+            except Exception as exc:
+                msg=self.strings.get("x_err", "Error: {e}").format(e=exc)
+                def _fail():
+                    self._folder_cmp_running = False
+                    self.status.config(text=msg)
+                self.root.after(0, _fail)
+        threading.Thread(target=_worker, daemon=True).start()
     def _show_folder_compare_window(self):
         win=getattr(self, "_folder_cmp_win", None)
         if win is not None:
@@ -4497,7 +4579,11 @@ class KavlineApp:
         if truncated:
             note=self.strings.get("html_truncated_note", "Showing the first 5000 of {n} lines").format(n=total_rows)
             trunc_banner=f'<p style="color:#9A3412;font-weight:bold">{html.escape(note)}</p>'
-        html_doc=f"""<html dir="{dir_attr}"><head><meta charset="utf-8"><title>{self.strings.get("html_title", "Kavline Report")}</title><style>body{{font-family:Segoe UI;background:#F8FAFC}} table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #E5E7EB;padding:4px 8px;vertical-align:top;white-space:pre-wrap;word-break:break-word}} .add td{{background:#DCFCE7}} .del td{{background:#FFE4E6}} .mod td{{background:#FBEAD9}} .equal td{{background:white}}</style></head><body><h2>◆ {self.strings.get("html_title", "Kavline Report")} - {VERSION}</h2><p>{self.strings.get("html_offline", "100% Offline")} | {datetime.now()}</p>{trunc_banner}<table><tr><th>LEFT: {html.escape(self.left_path)}</th><th>RIGHT: {html.escape(self.right_path)}</th></tr>{body}</table></body></html>"""
+        safe_title = html.escape(self.strings.get("html_title", "Kavline Report"))
+        safe_offline = html.escape(self.strings.get("html_offline", "100% Offline"))
+        safe_ver = html.escape(str(VERSION))
+        safe_ts = html.escape(str(datetime.now()))
+        html_doc=f"""<!DOCTYPE html><html lang="{dir_attr}" dir="{dir_attr}"><head><meta charset="utf-8"><title>{safe_title}</title><style>body{{font-family:Segoe UI;background:#F8FAFC}} table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #E5E7EB;padding:4px 8px;vertical-align:top;white-space:pre-wrap;word-break:break-word}} .add td{{background:#DCFCE7}} .del td{{background:#FFE4E6}} .mod td{{background:#FBEAD9}} .equal td{{background:white}}</style></head><body><h2>◆ {safe_title} - {safe_ver}</h2><p>{safe_offline} | {safe_ts}</p>{trunc_banner}<table><tr><th>LEFT: {html.escape(self.left_path or "")}</th><th>RIGHT: {html.escape(self.right_path or "")}</th></tr>{body}</table></body></html>"""
         _atomic_write(p, html_doc)
         msg=self.strings.get("exported", "Exported to {p}").format(p=p)
         if truncated:
