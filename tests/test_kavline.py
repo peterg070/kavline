@@ -328,10 +328,54 @@ def test_hebrew_locale_lowercase_and_reconciled(kav):
 # Phase 0 UI regression tests (headless Tk)
 # ---------------------------------------------------------------------------
 
+def _wait_for_folder_compare(app, timeout=8.0):
+    import time
+    t = getattr(app, "_folder_cmp_thread", None)
+    if t is not None and t.is_alive():
+        t.join(timeout=min(timeout, 3.0))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        app.root.update_idletasks()
+        app.root.update()
+        pending = getattr(app, "_folder_cmp_pending", None)
+        if pending is not None and getattr(app, "_folder_cmp_rows", None) is None:
+            r_rows, r_status = pending
+            app._folder_cmp_rows = r_rows
+            app._folder_cmp_running = False
+            try:
+                app.status.config(text=r_status)
+            except Exception:
+                pass
+        if not getattr(app, "_folder_cmp_running", False):
+            if getattr(app, "_folder_cmp_iid", None) and getattr(app, "_folder_cmp_win", None):
+                return
+            if getattr(app, "_folder_cmp_rows", None) is not None:
+                app._show_folder_compare_window()
+                app.root.update_idletasks()
+                if getattr(app, "_folder_cmp_iid", None) and getattr(app, "_folder_cmp_win", None):
+                    return
+        elif t is not None and not t.is_alive():
+            app._folder_cmp_running = False
+            if getattr(app, "_folder_cmp_rows", None) is not None:
+                app._show_folder_compare_window()
+                app.root.update_idletasks()
+                return
+        time.sleep(0.02)
+    app.root.update_idletasks()
+    app.root.update()
+    status_txt = app.status.cget("text") if hasattr(app, "status") else ""
+    raise AssertionError(
+        f"Folder compare did not populate UI in time; status={status_txt!r}, "
+        f"err={getattr(app, '_folder_cmp_last_error', None)!r}, "
+        f"pending={getattr(app, '_folder_cmp_pending', None) is not None}, "
+        f"alive={getattr(getattr(app, '_folder_cmp_thread', None), 'is_alive', lambda: None)()}"
+    )
+
 def test_folder_cmp_double_click_shows_compare_view(app):
     app._folder_cmp_left = str(TEST_FILES / "folders" / "folderA")
     app._folder_cmp_right = str(TEST_FILES / "folders" / "folderB")
     app._run_folder_compare()
+    _wait_for_folder_compare(app)
     # Select changed.txt row
     target_iid = next(iid for iid, rel in app._folder_cmp_iid.items() if rel == "changed.txt")
     app._folder_cmp_tree.selection_set(target_iid)
@@ -384,6 +428,7 @@ def test_dark_mode_themes_checkbuttons_gutters_and_toplevel(app, kav):
     app._folder_cmp_left = str(TEST_FILES / "folders" / "folderA")
     app._folder_cmp_right = str(TEST_FILES / "folders" / "folderB")
     app._run_folder_compare()
+    _wait_for_folder_compare(app)
     app.toggle_theme()
 
     assert app.dark_mode is True
@@ -1041,3 +1086,24 @@ def test_diff_opcodes_identical_and_empty():
 
     assert diff_opcodes([], []) == []
     assert diff_opcodes(["a", "b"], ["a", "b"]) == [("equal", 0, 2, 0, 2)]
+
+
+def test_kavline_app_export_csv(app, tmp_path):
+    app._folder_cmp_rows = [("a.txt", "same", 10, 10), ("broken.lnk", "broken_symlink_left", -1, "")]
+    out = app.export_csv(tmp_path / "report.csv")
+    content = out.read_text(encoding="utf-8-sig")
+    assert "path,status,left_size,right_size" in content
+    assert "broken_symlink_left" in content
+
+
+def test_folder_compare_summary(app):
+    rows = [
+        ("a.txt", "same", 10, 10),
+        ("b.txt", "diff_content", 12, 14),
+        ("c.lnk", "broken_symlink_left", -1, ""),
+        ("d.txt", "only_right", "", 5),
+    ]
+    summary = app.folder_compare_summary(rows)
+    assert summary["total"] == 4
+    assert summary["needs_action"] == 2
+    assert summary["broken_symlinks"] == 1

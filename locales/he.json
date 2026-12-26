@@ -64,5 +64,14 @@
   "merge_conflict_title": "סתירות לא פתורות",
   "merge_conflict_warn": "הטקסט הממוזג עדיין מכיל סמני סתירה (<<<<<<< / ======= / >>>>>>>).\nלשמור אותו עם הסתירות?",
   "html_truncated_note": "מוצגות 5000 השורות הראשונות מתוך {n}",
-  "export_truncated": "הייצוא נחתך ל־5000 שורות - בהשוואה המלאה יש {n} שורות."
+  "export_truncated": "הייצוא נחתך ל־5000 שורות - בהשוואה המלאה יש {n} שורות.",
+  "only_left": "רק בשמאל",
+  "only_right": "רק בימין",
+  "diff_size": "גודל שונה",
+  "diff_content": "תוכן שונה",
+  "same": "זהה",
+  "broken_symlink_left": "קישור סימבולי שבור (שמאל)",
+  "broken_symlink_right": "קישור סימבולי שבור (ימין)",
+  "cmp_status_broken_symlink_left": "קישור סימבולי שבור (שמאל)",
+  "cmp_status_broken_symlink_right": "קישור סימבולי שבור (ימין)"
 }
